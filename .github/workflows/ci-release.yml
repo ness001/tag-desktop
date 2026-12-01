@@ -1,0 +1,255 @@
+name: CI and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Windows x64 CI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Configure Rust
+        shell: pwsh
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup component add rustfmt clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Check
+        run: cargo check --locked --target x86_64-pc-windows-msvc
+      - name: Build release and measure executable
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item 'target/x86_64-pc-windows-msvc/release/tag-desktop.exe'
+          Write-Host "Executable size: $($exe.Length) bytes ($([math]::Round($exe.Length / 1MB, 2)) MiB)"
+          "Executable size: $($exe.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload tested executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tag-desktop-windows-x64
+          path: target/x86_64-pc-windows-msvc/release/tag-desktop.exe
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Publish release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: tag-desktop-release
+      queue: max
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Download tested executable
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tag-desktop-windows-x64
+          path: release-input
+      - name: Allocate tag and publish verified assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          exe="$GITHUB_WORKSPACE/release-input/tag-desktop.exe"
+          test -f "$exe"
+          work="$RUNNER_TEMP/tag-desktop-release"
+          mkdir -p "$work"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # Refresh all tags each time, including after a competing tag push.
+          refresh_tags() {
+            git fetch --force --prune --prune-tags origin '+refs/tags/*:refs/tags/*'
+            git for-each-ref --format='%(refname:strip=2) %(objecttype) %(contents:subject)' refs/tags > "$work/tags"
+          }
+
+          # The annotation identifies the workflow run, not the attempt, so reruns
+          # recover the same tag rather than creating another release.
+          find_owned_tag() {
+            python3 - "$work/tags" "$GITHUB_RUN_ID" <<'PY'
+          import re, sys
+          matches = []
+          for line in open(sys.argv[1], encoding='utf-8'):
+              parts = line.rstrip('\n').split(' ', 2)
+              if (len(parts) == 3 and parts[1] == 'tag' and
+                  parts[2] == f'tag-desktop-release-run: {sys.argv[2]}' and
+                  re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', parts[0])):
+                  matches.append(parts[0])
+          if len(matches) > 1:
+              sys.exit('Multiple tags belong to this workflow run; refusing to choose.')
+          if matches:
+              print(matches[0])
+          PY
+          }
+          next_tag() {
+            python3 - "$work/tags" <<'PY'
+          import re, sys
+          versions = []
+          for line in open(sys.argv[1], encoding='utf-8'):
+              name = line.split(' ', 1)[0]
+              match = re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', name)
+              if match:
+                  versions.append(tuple(map(int, match.groups())))
+          if versions:
+              major, minor, patch = max(versions)
+              print(f'v{major}.{minor}.{patch + 1}')
+          else:
+              print('v0.1.0')
+          PY
+          }
+
+          tag=''
+          for attempt in {1..20}; do
+            refresh_tags
+            tag=$(find_owned_tag)
+            if [[ -n "$tag" ]]; then
+              target=$(git rev-parse "refs/tags/$tag^{commit}")
+              if [[ "$target" != "$GITHUB_SHA" ]]; then
+                printf 'Run-owned tag %s points to a different commit.\n' "$tag" >&2
+                exit 1
+              fi
+              break
+            fi
+            tag=$(next_tag)
+            git tag -a "$tag" "$GITHUB_SHA" -m "tag-desktop-release-run: $GITHUB_RUN_ID"
+            tag_object=$(git rev-parse "refs/tags/$tag")
+            if git push origin "$tag_object:refs/tags/$tag"; then
+              break
+            fi
+            # A failed push is retryable only if the remote now has a different
+            # object at this exact ref. All other failures remain failures.
+            git ls-remote --refs origin "refs/tags/$tag" > "$work/remote-ref"
+            remote_object=$(python3 - "$work/remote-ref" "$tag" <<'PY'
+          import sys
+          rows = [line.rstrip('\n').split('\t') for line in open(sys.argv[1], encoding='utf-8')]
+          matches = [row[0] for row in rows if len(row) == 2 and row[1] == 'refs/tags/' + sys.argv[2]]
+          if len(matches) > 1:
+              sys.exit('Multiple remote refs returned for one tag.')
+          if matches:
+              print(matches[0])
+          PY
+            )
+            if [[ -z "$remote_object" || "$remote_object" == "$tag_object" ]]; then
+              printf 'Tag push failed without a confirmed competing tag; rerun to recover if it was created.\n' >&2
+              exit 1
+            fi
+            git update-ref -d "refs/tags/$tag" "$tag_object"
+            printf 'Tag %s was claimed by another writer; retrying.\n' "$tag"
+            tag=''
+          done
+          if [[ -z "$tag" ]]; then
+            printf 'Unable to allocate a tag after 20 collisions.\n' >&2
+            exit 1
+          fi
+          printf 'Release tag: %s\n' "$tag"
+          tag_object=$(git rev-parse "refs/tags/$tag")
+          verify_remote_tag() {
+            git ls-remote --refs origin "refs/tags/$tag" > "$work/remote-ref"
+            if [[ $(<"$work/remote-ref") != "$tag_object"$'\t'"refs/tags/$tag" ]]; then
+              printf 'Remote tag %s changed or disappeared; refusing to publish.\n' "$tag" >&2
+              exit 1
+            fi
+          }
+          verify_remote_tag
+
+          # Listing releases distinguishes an absent release from an API error.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$work/releases.json"
+          release_count=$(jq --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length' "$work/releases.json")
+          if [[ "$release_count" -gt 1 ]]; then
+            printf 'Multiple releases found for %s.\n' "$tag" >&2
+            exit 1
+          fi
+          owner_marker="tag-desktop-release-run: $GITHUB_RUN_ID"
+          release_notes=$(printf 'Windows x64 release for commit %s.\n\n%s' "$GITHUB_SHA" "$owner_marker")
+          if [[ "$release_count" -eq 0 ]]; then
+            verify_remote_tag
+            gh release create "$tag" --verify-tag --draft --title "$tag" --notes "$release_notes"
+          fi
+
+          # The tag alone does not establish ownership of an existing release.
+          # Refuse even a published release unless its metadata belongs to this run.
+          gh release view "$tag" --json databaseId,isDraft,tagName,body,assets > "$work/release.json"
+          jq -e --arg tag "$tag" --arg body "$release_notes" \
+            '.tagName == $tag and .body == $body and (.databaseId | type == "number")' "$work/release.json" > /dev/null
+          release_id=$(jq -r '.databaseId' "$work/release.json")
+          if [[ $(jq -r '.isDraft' "$work/release.json") != true ]]; then
+            printf 'Release %s is already published; leaving it unchanged.\n' "$tag"
+            exit 0
+          fi
+          verify_owned_draft() {
+            gh release view "$tag" --json databaseId,isDraft,tagName,body,assets > "$work/release.json"
+            jq -e --arg tag "$tag" --arg body "$release_notes" --argjson id "$release_id" \
+              '.databaseId == $id and .tagName == $tag and .body == $body and .isDraft == true' "$work/release.json" > /dev/null
+          }
+
+          zip="tag-desktop-$tag-windows-x64.zip"
+          sums="$zip.sha256"
+          # Fixed ZIP metadata makes recovery deterministic for identical inputs.
+          python3 - "$exe" "$work/$zip" "$work/$sums" <<'PY'
+          import hashlib, pathlib, sys, zipfile
+          exe, archive, sums = map(pathlib.Path, sys.argv[1:])
+          info = zipfile.ZipInfo('tag-desktop.exe', (1980, 1, 1, 0, 0, 0))
+          info.compress_type = zipfile.ZIP_DEFLATED
+          info.create_system = 3
+          info.external_attr = 0o100644 << 16
+          with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+              z.writestr(info, exe.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          sums.write_text(f'{digest}  {archive.name}\n', encoding='ascii', newline='\n')
+          PY
+
+          # Never replace an asset. On recovery, require existing bytes to match
+          # the artifact from CI; upload only missing assets to a draft.
+          for asset in "$zip" "$sums"; do
+            verify_owned_draft
+            count=$(jq --arg name "$asset" '[.assets[] | select(.name == $name)] | length' "$work/release.json")
+            if [[ "$count" -gt 1 ]]; then
+              printf 'Duplicate asset %s.\n' "$asset" >&2
+              exit 1
+            elif [[ "$count" -eq 0 ]]; then
+              gh release upload "$tag" "$work/$asset"
+            fi
+          done
+
+          # Download the server-side assets and verify both byte-for-byte, the
+          # checksum, and the executable inside the ZIP before publication.
+          mkdir -p "$work/downloaded"
+          gh release download "$tag" --pattern "$zip" --pattern "$sums" --dir "$work/downloaded"
+          cmp "$work/$zip" "$work/downloaded/$zip"
+          cmp "$work/$sums" "$work/downloaded/$sums"
+          (cd "$work/downloaded" && sha256sum --check "$sums")
+          python3 - "$exe" "$work/downloaded/$zip" <<'PY'
+          import pathlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[2]) as archive:
+              if archive.namelist() != ['tag-desktop.exe'] or archive.read('tag-desktop.exe') != pathlib.Path(sys.argv[1]).read_bytes():
+                  sys.exit('Downloaded ZIP does not contain the CI executable.')
+          PY
+          verify_owned_draft
+          for asset in "$zip" "$sums"; do
+            jq -e --arg name "$asset" '[.assets[] | select(.name == $name and .state == "uploaded")] | length == 1' "$work/release.json" > /dev/null
+          done
+          verify_remote_tag
+          gh release edit "$tag" --draft=false
+          printf 'Published %s with verified Windows x64 assets.\n' "$tag"
