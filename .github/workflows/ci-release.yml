@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,6 +16,30 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Compute build version
+        id: version
+        shell: pwsh
+        run: |
+          git fetch --tags --force origin
+          $tags = git tag --list "v*.*.*"
+          $maxMajor = -1; $maxMinor = -1; $maxPatch = -1
+          foreach ($t in $tags) {
+            if ($t -match '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+              $maj = [int]$Matches[1]; $min = [int]$Matches[2]; $pat = [int]$Matches[3]
+              if ($maj -gt $maxMajor -or ($maj -eq $maxMajor -and $min -gt $maxMinor) -or ($maj -eq $maxMajor -and $min -eq $maxMinor -and $pat -gt $maxPatch)) {
+                $maxMajor = $maj; $maxMinor = $min; $maxPatch = $pat
+              }
+            }
+          }
+          if ($maxMajor -ge 0) {
+            $nextVersion = "$maxMajor.$maxMinor.$($maxPatch + 1)"
+          } else {
+            $nextVersion = "0.1.0"
+          }
+          Write-Host "Build version: $nextVersion"
+          "app_version=$nextVersion" >> $env:GITHUB_OUTPUT
       - name: Configure Rust
         shell: pwsh
         run: |
@@ -32,6 +57,8 @@ jobs:
         run: cargo check --locked --target x86_64-pc-windows-msvc
       - name: Build release and measure executable
         shell: pwsh
+        env:
+          TAG_DESKTOP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
           cargo build --locked --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -48,14 +75,14 @@ jobs:
 
   release:
     name: Publish release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
       group: tag-desktop-release
-      queue: max
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

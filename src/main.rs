@@ -4,13 +4,23 @@
 mod app;
 mod config;
 mod desktop;
+mod i18n;
 mod ui;
+mod update;
 mod win32;
 
 use std::sync::mpsc;
 
 fn main() {
     std::panic::set_hook(Box::new(|info| eprintln!("tag-desktop: {info}")));
+    match update::handle_apply_update_cli() {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("Tag Desktop updater failed: {error}");
+            return;
+        }
+    }
     if !win32::initialize_common_controls() {
         eprintln!("Could not initialize standard Windows controls");
         return;

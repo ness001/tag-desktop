@@ -5,8 +5,9 @@ use crate::{
     desktop::{
         model::DesktopState,
         registry,
-        watcher::{AppEvent, WatchMessage, Watcher},
+        watcher::{AppEvent, UpdateEvent, WatchMessage, Watcher},
     },
+    i18n,
     ui::{
         overlay::OverlayState,
         tray::{Tray, TraySettings, UiAction},
@@ -14,7 +15,7 @@ use crate::{
     win32::{
         autostart, hotkey,
         overlay::OverlayWindow,
-        window::{HiddenWindow, PumpEvent},
+        window::{HiddenWindow, PumpEvent, WakeHandle, WM_APP_EVENT},
     },
 };
 
@@ -38,23 +39,20 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
     let mut overlay_state = OverlayState::default();
     let mut overlay_window = OverlayWindow::create()?;
     if let Some(active) = state.active() {
-        overlay_state.update(active.clone(), settings.show_overlay);
+        overlay_state.update(active.clone(), settings.keep_overlay);
     }
     update_overlay(&mut overlay_window, &overlay_state, &settings, false)?;
     let label = badge_label(&settings, &state);
     let tray = Tray::create(
         &state,
         &label,
-        TraySettings {
-            overlay: settings.show_overlay,
-            autostart: settings.start_with_windows,
-            badge_mode: settings.badge_mode,
-            overlay_position: settings.overlay_position,
-        },
+        tray_settings(&settings),
         actions_tx,
         window.wake_handle(),
     )
     .map_err(io::Error::other)?;
+
+    spawn_update_check(events_tx.clone(), window.wake_handle(), false);
 
     let mut pending_registry = false;
     let mut should_exit = false;
@@ -81,6 +79,14 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                 }
                 Ok(AppEvent::Action(UiAction::Exit)) => should_exit = true,
                 Ok(AppEvent::Action(UiAction::Switch(guid))) => switch_guid = Some(guid),
+                Ok(AppEvent::Action(UiAction::CheckUpdates)) => {
+                    spawn_update_check(events_tx.clone(), window.wake_handle(), true);
+                }
+                Ok(AppEvent::Update(event)) => {
+                    if handle_update_event(event, &settings, &events_tx, window.wake_handle()) {
+                        should_exit = true;
+                    }
+                }
                 Ok(AppEvent::Action(action)) => {
                     match apply_action(action, &mut settings, &mut state, &store)? {
                         ActionOutcome::NoChange => {}
@@ -105,13 +111,17 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
         if pending_registry || switch_guid.is_some() {
             pending_registry = false;
             let old_active = state.active_index;
+            let saved_settings = settings.clone();
             let next = registry::read_state(&mut settings)?;
             sync_desktop_names(&next)?;
+            let settings_changed = settings != saved_settings;
             if next != state {
                 desktop_switched = next.active_index != old_active;
                 state = next;
-                store.save(&settings)?;
                 should_refresh = true;
+            }
+            if settings_changed || should_refresh {
+                store.save(&settings)?;
             }
             if let Some(guid) = switch_guid {
                 if let Some(delta) = switch_delta_for_guid(&state, &guid) {
@@ -122,19 +132,23 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
 
         if pending_registry {
             pending_registry = false;
+            let saved_settings = settings.clone();
             let next = registry::read_state(&mut settings)?;
             sync_desktop_names(&next)?;
+            let settings_changed = settings != saved_settings;
             if next != state {
                 desktop_switched = next.active_index != state.active_index;
                 state = next;
-                store.save(&settings)?;
                 should_refresh = true;
+            }
+            if settings_changed || should_refresh {
+                store.save(&settings)?;
             }
         }
 
         if should_refresh {
             if let Some(active) = state.active() {
-                overlay_state.update(active.clone(), settings.show_overlay);
+                overlay_state.update(active.clone(), settings.keep_overlay);
             } else {
                 overlay_state.visible = false;
             }
@@ -145,18 +159,99 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                 desktop_switched,
             )?;
             let label = badge_label(&settings, &state);
-            tray.refresh(
-                &state,
-                &label,
-                settings.show_overlay,
-                settings.start_with_windows,
-                settings.badge_mode,
-                settings.overlay_position,
-            )
-            .map_err(io::Error::other)?;
+            tray.refresh(&state, &label, tray_settings(&settings))
+                .map_err(io::Error::other)?;
         }
     }
     Ok(())
+}
+
+fn tray_settings(settings: &Settings) -> TraySettings {
+    TraySettings {
+        overlay: settings.keep_overlay,
+        autostart: settings.start_with_windows,
+        badge_mode: settings.badge_mode,
+        overlay_position: settings.overlay_position,
+        language: settings.language,
+        resolved_lang: i18n::resolve_language(settings.language),
+    }
+}
+
+fn spawn_update_check(tx: mpsc::Sender<AppEvent>, wake: WakeHandle, manual: bool) {
+    let _ = std::thread::Builder::new()
+        .name("tag-desktop-update-check".into())
+        .spawn(move || {
+            let event = match crate::update::check_latest_release() {
+                Ok(Some(release)) => UpdateEvent::Available(release, manual),
+                Ok(None) => UpdateEvent::UpToDate(manual),
+                Err(error) => UpdateEvent::Error(error.to_string(), manual),
+            };
+            if tx.send(AppEvent::Update(event)).is_ok() {
+                wake.post(WM_APP_EVENT);
+            }
+        });
+}
+
+fn handle_update_event(
+    event: UpdateEvent,
+    settings: &Settings,
+    tx: &mpsc::Sender<AppEvent>,
+    wake: WakeHandle,
+) -> bool {
+    let s = i18n::strings(i18n::resolve_language(settings.language));
+    match event {
+        UpdateEvent::Available(release, _manual) => {
+            let prompt = format!(
+                "{}\n\nv{} -> v{}",
+                s.update_available_prompt,
+                crate::update::current_version(),
+                release.version
+            );
+            if crate::win32::message_confirm(s.update_title, &prompt) {
+                let tx = tx.clone();
+                let _ = std::thread::Builder::new()
+                    .name("tag-desktop-update-download".into())
+                    .spawn(move || {
+                        let next = match crate::update::download_and_prepare_update(&release) {
+                            Ok(path) => UpdateEvent::Ready(path),
+                            Err(error) => UpdateEvent::Error(error.to_string(), true),
+                        };
+                        if tx.send(AppEvent::Update(next)).is_ok() {
+                            wake.post(WM_APP_EVENT);
+                        }
+                    });
+            }
+            false
+        }
+        UpdateEvent::UpToDate(manual) => {
+            if manual {
+                let text = format!(
+                    "{} (v{}).",
+                    s.update_up_to_date,
+                    crate::update::current_version()
+                );
+                crate::win32::message_info(s.update_title, &text);
+            }
+            false
+        }
+        UpdateEvent::Error(message, manual) => {
+            if manual {
+                let text = format!("{} {message}", s.update_failed_prefix);
+                crate::win32::message_error(s.update_title, &text);
+            } else {
+                eprintln!("Update check failed: {message}");
+            }
+            false
+        }
+        UpdateEvent::Ready(staged_exe) => match crate::update::launch_updater(&staged_exe) {
+            Ok(()) => true,
+            Err(error) => {
+                let text = format!("{} {error}", s.update_failed_prefix);
+                crate::win32::message_error(s.update_title, &text);
+                false
+            }
+        },
+    }
 }
 
 fn update_overlay(
@@ -177,7 +272,7 @@ fn update_overlay(
         desktop.map(|desktop| desktop.index),
         desktop.map(|desktop| desktop.color.as_str()),
         overlay.visible || desktop_switched,
-        settings.show_overlay,
+        settings.keep_overlay,
         position,
     )
 }
@@ -229,7 +324,9 @@ fn apply_action(
     match action {
         UiAction::Rename => {
             let snapshot = topology_snapshot(state);
-            if let Some(edits) = crate::win32::dialog::edit_all_desktops(&state.desktops)? {
+            let strings = i18n::strings(i18n::resolve_language(settings.language));
+            if let Some(edits) = crate::win32::dialog::edit_all_desktops(&state.desktops, strings)?
+            {
                 let mut refreshed_settings = settings.clone();
                 let mut current = registry::read_state(&mut refreshed_settings)?;
                 match apply_editor_edits(
@@ -240,8 +337,12 @@ fn apply_action(
                 )? {
                     EditorApply::Canceled => {}
                     EditorApply::StaleTopology => {
+                        let settings_changed = *settings != refreshed_settings;
                         *settings = refreshed_settings;
                         *state = current;
+                        if settings_changed {
+                            store.save(settings)?;
+                        }
                         return Ok(ActionOutcome::Refresh);
                     }
                     EditorApply::Applied => {
@@ -266,7 +367,7 @@ fn apply_action(
             }
         }
         UiAction::ToggleOverlay => {
-            settings.show_overlay = !settings.show_overlay;
+            settings.keep_overlay = !settings.keep_overlay;
             changed = true;
         }
         UiAction::ToggleAutostart => {
@@ -283,6 +384,12 @@ fn apply_action(
             changed = true;
         }
         UiAction::SetOverlayPosition(_) => {}
+        UiAction::SetLanguage(language) if settings.language != language => {
+            settings.language = language;
+            changed = true;
+        }
+        UiAction::SetLanguage(_) => {}
+        UiAction::CheckUpdates => unreachable!("update check is handled by the app loop"),
         UiAction::OpenConfig => {
             let _ = std::process::Command::new("notepad.exe")
                 .arg(store.path())

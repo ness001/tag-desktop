@@ -308,6 +308,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "dirs",
+ "flate2",
  "serde",
  "tiny-skia",
  "toml 0.8.2",

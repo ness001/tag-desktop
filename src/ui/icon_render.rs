@@ -3,10 +3,16 @@ use std::sync::OnceLock;
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-static FONT: OnceLock<Result<FontArc, String>> = OnceLock::new();
+static FONT: OnceLock<Result<FontSet, String>> = OnceLock::new();
+
+#[derive(Clone)]
+struct FontSet {
+    primary: FontArc,
+    cjk: Option<FontArc>,
+}
 
 pub fn prepare_font() -> Result<(), String> {
-    load_font().map(|_| ())
+    load_fonts().map(|_| ())
 }
 
 pub fn render_badge_at(color: &str, label: &str, size: u32) -> Result<Vec<u8>, String> {
@@ -54,23 +60,55 @@ pub fn render_badge_at(color: &str, label: &str, size: u32) -> Result<Vec<u8>, S
     Ok(pixmap.take())
 }
 
-fn load_font() -> Result<FontArc, String> {
+fn load_fonts() -> Result<FontSet, String> {
     FONT.get_or_init(|| {
-        let candidates = [
+        let primary_candidates = [
             r"C:\Windows\Fonts\segoeuib.ttf",
             r"C:\Windows\Fonts\msyhbd.ttc",
             r"C:\Windows\Fonts\arialbd.ttf",
         ];
-        candidates
+        let cjk_candidates = [
+            r"C:\Windows\Fonts\msyhbd.ttc",
+            r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\simhei.ttf",
+        ];
+        let primary = primary_candidates
             .iter()
             .find_map(|path| {
                 std::fs::read(path)
                     .ok()
                     .and_then(|bytes| FontArc::try_from_vec(bytes).ok())
             })
-            .ok_or_else(|| "no supported system font found".to_owned())
+            .ok_or_else(|| "no supported system font found".to_owned())?;
+        let cjk = cjk_candidates.iter().find_map(|path| {
+            std::fs::read(path)
+                .ok()
+                .and_then(|bytes| FontArc::try_from_vec(bytes).ok())
+        });
+        Ok(FontSet { primary, cjk })
     })
     .clone()
+}
+
+fn select_font<'a>(fonts: &'a FontSet, label: &str) -> &'a FontArc {
+    let missing_in_primary = label
+        .chars()
+        .any(|ch| fonts.primary.glyph_id(ch) == ab_glyph::GlyphId(0));
+    if missing_in_primary {
+        if let Some(cjk) = &fonts.cjk {
+            return cjk;
+        }
+    }
+    &fonts.primary
+}
+
+fn is_cjk_label(label: &str) -> bool {
+    label.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF
+        )
+    })
 }
 
 fn draw_label(
@@ -79,11 +117,14 @@ fn draw_label(
     light_text: bool,
     scale_factor: f32,
 ) -> Result<(), String> {
-    let font = load_font()?;
+    let fonts = load_fonts()?;
+    let font = select_font(&fonts, label);
     let dim = 64.0 * scale_factor;
     let max_width = 56.0 * scale_factor;
     let base = if label.chars().count() > 1 {
         36.0
+    } else if is_cjk_label(label) {
+        44.0
     } else {
         50.0
     };

@@ -15,6 +15,15 @@ pub enum BadgeMode {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum Language {
+    #[default]
+    Auto,
+    En,
+    ZhCn,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum OverlayPosition {
     TopLeft,
     TopRight,
@@ -34,23 +43,22 @@ pub struct DesktopPreference {
 #[serde(default)]
 pub struct Settings {
     pub badge_mode: BadgeMode,
-    pub show_overlay: bool,
+    pub keep_overlay: bool,
     pub overlay_position: OverlayPosition,
+    pub language: Language,
     pub start_with_windows: bool,
     pub desktops: BTreeMap<String, DesktopPreference>,
-    #[serde(skip_serializing)]
-    desktop_colors: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             badge_mode: BadgeMode::Index,
-            show_overlay: false,
+            keep_overlay: false,
             overlay_position: OverlayPosition::BottomRight,
+            language: Language::Auto,
             start_with_windows: false,
             desktops: BTreeMap::new(),
-            desktop_colors: BTreeMap::new(),
         }
     }
 }
@@ -67,6 +75,13 @@ impl Settings {
         preference.color = normalize_color(&preference.color)
             .unwrap_or_else(|_| PALETTE[stable_hash(guid) as usize % PALETTE.len()].to_owned());
         preference.clone()
+    }
+
+    pub fn retain_desktops(&mut self, active_guids: &[String]) -> bool {
+        let before = self.desktops.len();
+        self.desktops
+            .retain(|guid, _| active_guids.iter().any(|active| active == guid));
+        self.desktops.len() != before
     }
 
     pub fn set_desktops(&mut self, edits: &[(String, String, String)]) -> io::Result<()> {
@@ -98,23 +113,6 @@ impl Settings {
             self.desktops.insert(guid, preference);
         }
         Ok(())
-    }
-
-    fn migrate_legacy_colors(&mut self) -> bool {
-        if self.desktop_colors.is_empty() {
-            return false;
-        }
-        for (guid, legacy_color) in std::mem::take(&mut self.desktop_colors) {
-            let preference = self.desktops.entry(guid).or_default();
-            if let Ok(color) = normalize_color(&preference.color) {
-                preference.color = color;
-            } else if let Ok(color) = normalize_color(&legacy_color) {
-                preference.color = color;
-            } else {
-                preference.color.clear();
-            }
-        }
-        true
     }
 }
 
@@ -201,7 +199,14 @@ fn decode_settings(text: &str, autostart_default: bool) -> io::Result<(Settings,
         "bottom-right",
         &mut migrated,
     );
-    sanitize_bool(table, "show_overlay", false, &mut migrated);
+    sanitize_enum(
+        table,
+        "language",
+        &["auto", "en", "zh-cn"],
+        "auto",
+        &mut migrated,
+    );
+    sanitize_bool(table, "keep_overlay", false, &mut migrated);
     if !has_autostart || !table["start_with_windows"].is_bool() {
         table.insert(
             "start_with_windows".into(),
@@ -210,10 +215,8 @@ fn decode_settings(text: &str, autostart_default: bool) -> io::Result<(Settings,
         migrated = true;
     }
     sanitize_desktops(table, &mut migrated);
-    sanitize_legacy_colors(table, &mut migrated);
 
-    let mut settings: Settings = document.try_into().map_err(io::Error::other)?;
-    migrated |= settings.migrate_legacy_colors();
+    let settings: Settings = document.try_into().map_err(io::Error::other)?;
     Ok((settings, migrated))
 }
 
@@ -266,25 +269,6 @@ fn sanitize_desktops(table: &mut toml::map::Map<String, toml::Value>, migrated: 
             }
         }
         true
-    });
-}
-
-fn sanitize_legacy_colors(table: &mut toml::map::Map<String, toml::Value>, migrated: &mut bool) {
-    let Some(value) = table.get_mut("desktop_colors") else {
-        return;
-    };
-    let Some(colors) = value.as_table_mut() else {
-        table.remove("desktop_colors");
-        *migrated = true;
-        return;
-    };
-    colors.retain(|_, color| {
-        if !color.is_str() {
-            *migrated = true;
-            false
-        } else {
-            true
-        }
     });
 }
 
@@ -348,46 +332,10 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_colors_into_desktop_preferences() {
-        let (settings, migrated) =
-            decode_settings(r##"desktop_colors = { "{ID}" = "#1a2b3c" }"##, false).unwrap();
-        assert!(migrated);
-        assert_eq!(settings.desktops["{ID}"].color, "#1A2B3C");
-        assert!(settings.desktop_colors.is_empty());
-    }
-
-    #[test]
-    fn invalid_current_color_falls_back_to_valid_legacy_color() {
-        let (settings, migrated) = decode_settings(
-            r##"[desktops."{ID}"]
-color = "not-a-color"
-[desktop_colors]
-"{ID}" = "#1a2b3c""##,
-            false,
-        )
-        .unwrap();
-        assert!(migrated);
-        assert_eq!(settings.desktops["{ID}"].color, "#1A2B3C");
-    }
-
-    #[test]
-    fn valid_current_color_wins_over_legacy_color() {
-        let (settings, _) = decode_settings(
-            r##"[desktops."{ID}"]
-color = "#abcdef"
-[desktop_colors]
-"{ID}" = "#123456""##,
-            false,
-        )
-        .unwrap();
-        assert_eq!(settings.desktops["{ID}"].color, "#ABCDEF");
-    }
-
-    #[test]
     fn invalid_enum_does_not_discard_other_preferences() {
         let (settings, migrated) = decode_settings(
             r##"badge_mode = "not-a-mode"
-show_overlay = true
+keep_overlay = true
 overlay_position = "top-left"
 start_with_windows = true"##,
             false,
@@ -395,7 +343,7 @@ start_with_windows = true"##,
         .unwrap();
         assert!(migrated);
         assert_eq!(settings.badge_mode, BadgeMode::Index);
-        assert!(settings.show_overlay);
+        assert!(settings.keep_overlay);
         assert_eq!(settings.overlay_position, super::OverlayPosition::TopLeft);
         assert!(settings.start_with_windows);
     }
@@ -404,15 +352,34 @@ start_with_windows = true"##,
     fn malformed_fields_are_replaced_without_losing_valid_values() {
         let (settings, migrated) = decode_settings(
             r##"badge_mode = "initial"
-show_overlay = "invalid"
+keep_overlay = "invalid"
 start_with_windows = false"##,
             true,
         )
         .unwrap();
         assert!(migrated);
         assert_eq!(settings.badge_mode, BadgeMode::Initial);
-        assert!(!settings.show_overlay);
+        assert!(!settings.keep_overlay);
         assert!(!settings.start_with_windows);
+    }
+
+    #[test]
+    fn retain_desktops_removes_deleted_desktops_and_keeps_active_ones() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[
+                ("{A}".into(), "Work".into(), "#112233".into()),
+                ("{B}".into(), "Deleted".into(), "#445566".into()),
+                ("{C}".into(), "Personal".into(), "#778899".into()),
+            ])
+            .unwrap();
+
+        assert!(settings.retain_desktops(&["{A}".into(), "{C}".into()]));
+        assert_eq!(settings.desktops.len(), 2);
+        assert!(settings.desktops.contains_key("{A}"));
+        assert!(!settings.desktops.contains_key("{B}"));
+        assert!(settings.desktops.contains_key("{C}"));
+        assert!(!settings.retain_desktops(&["{A}".into(), "{C}".into()]));
     }
 
     #[test]
@@ -489,7 +456,7 @@ start_with_windows = false"##,
         assert!(!migrated);
         assert!(!explicit.start_with_windows);
 
-        let (legacy, migrated) = decode_settings("show_overlay = true", true).unwrap();
+        let (legacy, migrated) = decode_settings("keep_overlay = true", true).unwrap();
         assert!(migrated);
         assert!(legacy.start_with_windows);
     }

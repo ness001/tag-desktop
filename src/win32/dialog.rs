@@ -114,10 +114,12 @@ struct DialogData {
     font: HFONT,
     dpi: u32,
     layout: Layout,
+    strings: &'static crate::i18n::Strings,
 }
 
 pub fn edit_all_desktops(
     desktops: &[crate::desktop::model::DesktopInfo],
+    strings: &'static crate::i18n::Strings,
 ) -> io::Result<Option<Vec<DesktopEdit>>> {
     if desktops.is_empty() {
         return Ok(None);
@@ -143,7 +145,7 @@ pub fn edit_all_desktops(
     }
 
     register_viewport_class();
-    let mut template = build_template(rows.len());
+    let mut template = build_template(rows.len(), strings);
     let mut data = Box::new(DialogData {
         rows,
         viewport: HWND::default(),
@@ -154,6 +156,7 @@ pub fn edit_all_desktops(
         font: HFONT::default(),
         dpi: 96,
         layout: layout(desktops.len()),
+        strings,
     });
     let result = unsafe {
         DialogBoxIndirectParamW(
@@ -298,7 +301,12 @@ unsafe extern "system" fn dialog_proc(
                 }
                 Err((control, message)) => {
                     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-                    let title: Vec<u16> = "Invalid desktop settings\0".encode_utf16().collect();
+                    let title: Vec<u16> = (*ptr)
+                        .strings
+                        .dialog_invalid_title
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
                     let _ = MessageBoxW(
                         hwnd,
                         PCWSTR(text.as_ptr()),
@@ -587,7 +595,7 @@ unsafe fn create_row_controls(
     instance: windows::Win32::Foundation::HINSTANCE,
 ) -> io::Result<()> {
     for row in &mut data.rows {
-        let label = format!("Desktop {}", row.index + 1);
+        let label = format!("{} {}", data.strings.desktop_prefix, row.index + 1);
         let label_hwnd = create_control(
             viewport,
             instance,
@@ -632,7 +640,7 @@ unsafe fn create_row_controls(
             viewport,
             instance,
             "BUTTON",
-            "Pick...",
+            data.strings.dialog_pick,
             row.ids.picker,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP,
         )?;
@@ -906,14 +914,24 @@ unsafe fn collect_edits(
         if name.trim().is_empty() {
             return Err((
                 row.ids.name,
-                format!("Desktop {} needs a name.", row.index + 1),
+                format!(
+                    "{} {} {}",
+                    data.strings.desktop_prefix,
+                    row.index + 1,
+                    data.strings.dialog_need_name
+                ),
             ));
         }
         let color = get_text(data.viewport, row.ids.color);
         let color = crate::config::normalize_color(&color).map_err(|_| {
             (
                 row.ids.color,
-                format!("Desktop {} color must be #RRGGBB.", row.index + 1),
+                format!(
+                    "{} {} {}",
+                    data.strings.desktop_prefix,
+                    row.index + 1,
+                    data.strings.dialog_bad_color
+                ),
             )
         })?;
         edits.push(DesktopEdit {
@@ -991,7 +1009,7 @@ fn dialog_style() -> u32 {
     DIALOG_STYLE
 }
 
-fn build_template(rows: usize) -> Vec<u8> {
+fn build_template(rows: usize, strings: &'static crate::i18n::Strings) -> Vec<u8> {
     let mut out = Vec::new();
     push_u32(&mut out, dialog_style());
     push_u32(&mut out, 0);
@@ -1002,13 +1020,23 @@ fn build_template(rows: usize) -> Vec<u8> {
     }
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
-    push_string(&mut out, "Tag Desktop - Names & Colors");
+    push_string(&mut out, strings.dialog_title);
     push_u16(&mut out, 8);
     push_string(&mut out, "MS Shell Dlg");
     for (x, width, id, label) in [
-        (ROW_LABEL_X, ROW_LABEL_WIDTH, HEADER_DESKTOP_ID, "Desktop"),
-        (NAME_X, NAME_WIDTH, HEADER_NAME_ID, "Name"),
-        (HEADER_COLOR_X, COLOR_WIDTH, HEADER_COLOR_ID, "Color"),
+        (
+            ROW_LABEL_X,
+            ROW_LABEL_WIDTH,
+            HEADER_DESKTOP_ID,
+            strings.dialog_col_desktop,
+        ),
+        (NAME_X, NAME_WIDTH, HEADER_NAME_ID, strings.dialog_col_name),
+        (
+            HEADER_COLOR_X,
+            COLOR_WIDTH,
+            HEADER_COLOR_ID,
+            strings.dialog_col_color,
+        ),
     ] {
         item(
             &mut out,
@@ -1034,7 +1062,7 @@ fn build_template(rows: usize) -> Vec<u8> {
             width: BUTTON_WIDTH as i16,
             height: BUTTON_HEIGHT as i16,
             id: IDOK.0,
-            title: "Save",
+            title: strings.dialog_save,
         },
     );
     item(
@@ -1047,7 +1075,7 @@ fn build_template(rows: usize) -> Vec<u8> {
             width: BUTTON_WIDTH as i16,
             height: BUTTON_HEIGHT as i16,
             id: IDCANCEL.0,
-            title: "Cancel",
+            title: strings.dialog_cancel,
         },
     );
     out

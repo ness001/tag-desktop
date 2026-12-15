@@ -35,6 +35,9 @@ pub fn read_state(settings: &mut Settings) -> io::Result<DesktopState> {
         .iter()
         .map(|bytes| format_guid(bytes))
         .collect::<io::Result<_>>()?;
+    if !guids.is_empty() {
+        settings.retain_desktops(&guids);
+    }
     let active_index = resolve_active_index(&guids, current.as_deref());
     let mut desktops = Vec::with_capacity(guids.len());
     for (index, guid) in guids.into_iter().enumerate() {

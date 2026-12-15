@@ -14,9 +14,17 @@ pub enum WatchMessage {
     Error(String),
 }
 
+pub enum UpdateEvent {
+    Available(crate::update::ReleaseInfo, bool),
+    UpToDate(bool),
+    Error(String, bool),
+    Ready(std::path::PathBuf),
+}
+
 pub enum AppEvent {
     Watch(WatchMessage),
     Action(crate::ui::tray::UiAction),
+    Update(UpdateEvent),
 }
 pub struct Watcher {
     stop: HANDLE,

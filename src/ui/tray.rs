@@ -26,8 +26,9 @@ use windows::{
 };
 
 use crate::{
-    config::{BadgeMode, OverlayPosition},
+    config::{BadgeMode, Language, OverlayPosition},
     desktop::model::DesktopState,
+    i18n::{self, ResolvedLang},
     win32::window::WakeHandle,
 };
 
@@ -39,6 +40,7 @@ const COMMAND_AUTOSTART: u32 = 102;
 const COMMAND_OPEN_CONFIG: u32 = 103;
 const COMMAND_RELOAD: u32 = 104;
 const COMMAND_EXIT: u32 = 105;
+const COMMAND_CHECK_UPDATES: u32 = 106;
 const COMMAND_DESKTOP_BASE: u32 = 200;
 const COMMAND_DESKTOP_LIMIT: u32 = 299;
 const COMMAND_BADGE_INDEX: u32 = 300;
@@ -47,6 +49,9 @@ const COMMAND_POSITION_TOP_LEFT: u32 = 310;
 const COMMAND_POSITION_TOP_RIGHT: u32 = 311;
 const COMMAND_POSITION_BOTTOM_LEFT: u32 = 312;
 const COMMAND_POSITION_BOTTOM_RIGHT: u32 = 313;
+const COMMAND_LANG_AUTO: u32 = 320;
+const COMMAND_LANG_EN: u32 = 321;
+const COMMAND_LANG_ZH_CN: u32 = 322;
 const MENU_GROUP_COUNT: usize = 4;
 const MENU_SEPARATOR_COUNT: usize = MENU_GROUP_COUNT - 1;
 
@@ -62,11 +67,17 @@ fn position_is_checked(selected: OverlayPosition, item: OverlayPosition) -> bool
     selected == item
 }
 
+fn language_is_checked(selected: Language, item: Language) -> bool {
+    selected == item
+}
+
 pub struct TraySettings {
     pub overlay: bool,
     pub autostart: bool,
     pub badge_mode: BadgeMode,
     pub overlay_position: OverlayPosition,
+    pub language: Language,
+    pub resolved_lang: ResolvedLang,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +88,8 @@ pub enum UiAction {
     ToggleAutostart,
     SetBadgeMode(BadgeMode),
     SetOverlayPosition(OverlayPosition),
+    SetLanguage(Language),
+    CheckUpdates,
     OpenConfig,
     Reload,
     Exit,
@@ -89,6 +102,8 @@ struct TrayState {
     autostart: bool,
     badge_mode: BadgeMode,
     overlay_position: OverlayPosition,
+    language: Language,
+    resolved_lang: ResolvedLang,
     tx: mpsc::Sender<crate::desktop::watcher::AppEvent>,
     wake: WakeHandle,
     taskbar_created: u32,
@@ -115,6 +130,7 @@ impl Tray {
         )?;
         let taskbar_name: Vec<u16> = "TaskbarCreated\0".encode_utf16().collect();
         let taskbar_created = unsafe { RegisterWindowMessageW(PCWSTR(taskbar_name.as_ptr())) };
+        let resolved_lang = settings.resolved_lang;
         let state_data = Box::new(TrayState {
             icon,
             state: state.clone(),
@@ -122,6 +138,8 @@ impl Tray {
             autostart: settings.autostart,
             badge_mode: settings.badge_mode,
             overlay_position: settings.overlay_position,
+            language: settings.language,
+            resolved_lang,
             tx,
             wake,
             taskbar_created,
@@ -137,7 +155,11 @@ impl Tray {
             }
             let state = &mut *ptr;
             if msg == state.taskbar_created {
-                let _ = shell_add(hwnd, state.icon, &tooltip(&state.state));
+                let _ = shell_add(
+                    hwnd,
+                    state.icon,
+                    &tooltip(&state.state, state.resolved_lang),
+                );
                 return LRESULT(0);
             }
             match msg {
@@ -197,7 +219,8 @@ impl Tray {
             windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd, GWLP_USERDATA)
                 as *mut TrayState
         };
-        if let Err(error) = shell_add(hwnd, unsafe { (*ptr).icon }, &tooltip(state)) {
+        if let Err(error) = shell_add(hwnd, unsafe { (*ptr).icon }, &tooltip(state, resolved_lang))
+        {
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
             }
@@ -210,10 +233,7 @@ impl Tray {
         &self,
         state: &DesktopState,
         badge: &str,
-        overlay: bool,
-        autostart: bool,
-        badge_mode: BadgeMode,
-        overlay_position: OverlayPosition,
+        settings: TraySettings,
     ) -> Result<(), String> {
         let ptr = unsafe {
             windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(self.hwnd, GWLP_USERDATA)
@@ -230,10 +250,11 @@ impl Tray {
                 .unwrap_or("#2563EB"),
             badge,
         )?;
-        let mut nid = notify_data(self.hwnd, &tooltip(state));
+        let tip = tooltip(state, settings.resolved_lang);
+        let mut nid = notify_data(self.hwnd, &tip);
         nid.hIcon = icon;
         if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) }.as_bool() {
-            let mut add = notify_data(self.hwnd, &tooltip(state));
+            let mut add = notify_data(self.hwnd, &tip);
             add.hIcon = icon;
             if !unsafe { Shell_NotifyIconW(NIM_ADD, &add) }.as_bool() {
                 unsafe {
@@ -247,10 +268,12 @@ impl Tray {
             let _ = DestroyIcon(old);
         }
         state_data.state = state.clone();
-        state_data.overlay = overlay;
-        state_data.autostart = autostart;
-        state_data.badge_mode = badge_mode;
-        state_data.overlay_position = overlay_position;
+        state_data.overlay = settings.overlay;
+        state_data.autostart = settings.autostart;
+        state_data.badge_mode = settings.badge_mode;
+        state_data.overlay_position = settings.overlay_position;
+        state_data.language = settings.language;
+        state_data.resolved_lang = settings.resolved_lang;
         Ok(())
     }
 }
@@ -279,6 +302,7 @@ fn setting_action(command: u32) -> Option<UiAction> {
     badge_command(command)
         .map(UiAction::SetBadgeMode)
         .or_else(|| position_command(command).map(UiAction::SetOverlayPosition))
+        .or_else(|| language_command(command).map(UiAction::SetLanguage))
 }
 
 fn badge_command(command: u32) -> Option<BadgeMode> {
@@ -299,6 +323,15 @@ fn position_command(command: u32) -> Option<OverlayPosition> {
     }
 }
 
+fn language_command(command: u32) -> Option<Language> {
+    match command {
+        COMMAND_LANG_AUTO => Some(Language::Auto),
+        COMMAND_LANG_EN => Some(Language::En),
+        COMMAND_LANG_ZH_CN => Some(Language::ZhCn),
+        _ => None,
+    }
+}
+
 fn handle_command(hwnd: HWND, state: &mut TrayState, command: u32) {
     if let Some(action) = setting_action(command) {
         route(state, action);
@@ -308,6 +341,7 @@ fn handle_command(hwnd: HWND, state: &mut TrayState, command: u32) {
         COMMAND_RENAME => route(state, UiAction::Rename),
         COMMAND_OVERLAY => route(state, UiAction::ToggleOverlay),
         COMMAND_AUTOSTART => route(state, UiAction::ToggleAutostart),
+        COMMAND_CHECK_UPDATES => route(state, UiAction::CheckUpdates),
         COMMAND_OPEN_CONFIG => route(state, UiAction::OpenConfig),
         COMMAND_RELOAD => route(state, UiAction::Reload),
         COMMAND_EXIT => route(state, UiAction::Exit),
@@ -379,23 +413,25 @@ fn show_context_menu(hwnd: HWND, state: &TrayState) {
         let _menu_separator_count = menu_separator_count();
 
         // Group 2: desktop and overlay settings.
-        let rename_label = escape_menu_label("Edit Desktop Names & Colors...");
+        let s = i18n::strings(state.resolved_lang);
+        let rename_label = escape_menu_label(s.edit_names_colors);
         append_menu_item(menu, COMMAND_RENAME, &rename_label, false);
-        append_menu_item(menu, COMMAND_OVERLAY, "Pin Overlay", state.overlay);
+        append_menu_item(menu, COMMAND_OVERLAY, s.pin_overlay, state.overlay);
         let _ = CheckMenuItem(menu, COMMAND_OVERLAY, boolean_check_flags(state.overlay));
         append_submenu(
             menu,
-            "Overlay Position",
-            overlay_position_menu(state.overlay_position),
+            s.overlay_position,
+            overlay_position_menu(state.overlay_position, s),
         );
-        append_submenu(menu, "Badge Mode", badge_menu(state.badge_mode));
+        append_submenu(menu, s.badge_mode, badge_menu(state.badge_mode, s));
+        append_submenu(menu, s.language_menu, language_menu(state.language, s));
         append_separator(menu);
 
         // Group 3: startup and configuration.
         append_menu_item(
             menu,
             COMMAND_AUTOSTART,
-            "Start with Windows",
+            s.start_with_windows,
             state.autostart,
         );
         let _ = CheckMenuItem(
@@ -403,12 +439,13 @@ fn show_context_menu(hwnd: HWND, state: &TrayState) {
             COMMAND_AUTOSTART,
             boolean_check_flags(state.autostart),
         );
-        append_menu_item(menu, COMMAND_OPEN_CONFIG, "Open Config File", false);
-        append_menu_item(menu, COMMAND_RELOAD, "Reload Config", false);
+        append_menu_item(menu, COMMAND_CHECK_UPDATES, s.check_updates, false);
+        append_menu_item(menu, COMMAND_OPEN_CONFIG, s.open_config, false);
+        append_menu_item(menu, COMMAND_RELOAD, s.reload_config, false);
         append_separator(menu);
 
         // Group 4: application exit.
-        append_menu_item(menu, COMMAND_EXIT, "Exit", false);
+        append_menu_item(menu, COMMAND_EXIT, s.exit, false);
         let mut point = POINT::default();
         let _ = GetCursorPos(&mut point);
         let _ = SetForegroundWindow(hwnd);
@@ -483,27 +520,59 @@ fn append_submenu(
     let _ = unsafe { AppendMenuW(parent, flags, submenu.0 as usize, PCWSTR(label.as_ptr())) };
 }
 
-fn badge_menu(mode: BadgeMode) -> windows::Win32::UI::WindowsAndMessaging::HMENU {
+fn badge_menu(
+    mode: BadgeMode,
+    s: &i18n::Strings,
+) -> windows::Win32::UI::WindowsAndMessaging::HMENU {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return Default::default();
     };
     append_menu_item(
         menu,
         COMMAND_BADGE_INDEX,
-        "Desktop Number",
+        s.badge_number,
         badge_is_checked(mode, BadgeMode::Index),
     );
     append_menu_item(
         menu,
         COMMAND_BADGE_INITIAL,
-        "Name Initial",
+        s.badge_initial,
         badge_is_checked(mode, BadgeMode::Initial),
+    );
+    menu
+}
+
+fn language_menu(
+    language: Language,
+    s: &i18n::Strings,
+) -> windows::Win32::UI::WindowsAndMessaging::HMENU {
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+        return Default::default();
+    };
+    append_menu_item(
+        menu,
+        COMMAND_LANG_AUTO,
+        s.lang_auto,
+        language_is_checked(language, Language::Auto),
+    );
+    append_menu_item(
+        menu,
+        COMMAND_LANG_EN,
+        s.lang_en,
+        language_is_checked(language, Language::En),
+    );
+    append_menu_item(
+        menu,
+        COMMAND_LANG_ZH_CN,
+        s.lang_zh_cn,
+        language_is_checked(language, Language::ZhCn),
     );
     menu
 }
 
 fn overlay_position_menu(
     position: OverlayPosition,
+    s: &i18n::Strings,
 ) -> windows::Win32::UI::WindowsAndMessaging::HMENU {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return Default::default();
@@ -511,25 +580,25 @@ fn overlay_position_menu(
     append_menu_item(
         menu,
         COMMAND_POSITION_TOP_LEFT,
-        "Top Left",
+        s.pos_top_left,
         position_is_checked(position, OverlayPosition::TopLeft),
     );
     append_menu_item(
         menu,
         COMMAND_POSITION_TOP_RIGHT,
-        "Top Right",
+        s.pos_top_right,
         position_is_checked(position, OverlayPosition::TopRight),
     );
     append_menu_item(
         menu,
         COMMAND_POSITION_BOTTOM_LEFT,
-        "Bottom Left",
+        s.pos_bottom_left,
         position_is_checked(position, OverlayPosition::BottomLeft),
     );
     append_menu_item(
         menu,
         COMMAND_POSITION_BOTTOM_RIGHT,
-        "Bottom Right",
+        s.pos_bottom_right,
         position_is_checked(position, OverlayPosition::BottomRight),
     );
     menu
@@ -582,18 +651,21 @@ fn create_badge_icon(
     icon
 }
 
-fn tooltip(state: &DesktopState) -> String {
+fn tooltip(state: &DesktopState, lang: ResolvedLang) -> String {
+    let s = i18n::strings(lang);
     state
         .active()
         .map(|desktop| {
             format!(
-                "Tag Desktop — {} ({}/{})",
+                "{} v{} — {} ({}/{})",
+                s.app_name,
+                crate::update::current_version(),
                 desktop.name,
                 desktop.index + 1,
                 state.desktops.len()
             )
         })
-        .unwrap_or_else(|| "Tag Desktop — Virtual Desktops unavailable".into())
+        .unwrap_or_else(|| s.tooltip_unavailable.into())
 }
 
 #[cfg(test)]
