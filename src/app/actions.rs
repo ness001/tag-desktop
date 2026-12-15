@@ -5,7 +5,7 @@ use crate::{
     desktop::{model::DesktopState, registry},
     i18n,
     ui::tray::UiAction,
-    win32::{autostart, dialog::DesktopEdit, hotkey},
+    win32::{autostart, dialog::DesktopEdit},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,6 +39,7 @@ pub(super) fn apply_action(
                     EditorApply::Canceled => {}
                     EditorApply::StaleTopology => {
                         let settings_changed = *settings != refreshed_settings;
+                        registry::sync_desktop_names(&current)?;
                         *settings = refreshed_settings;
                         *state = current;
                         if settings_changed {
@@ -60,11 +61,6 @@ pub(super) fn apply_action(
                         changed = true;
                     }
                 }
-            }
-        }
-        UiAction::Switch(guid) => {
-            if let Some(delta) = switch_delta_for_guid(state, &guid) {
-                hotkey::switch_by_delta(delta)?;
             }
         }
         UiAction::ToggleOverlay => {
@@ -90,7 +86,6 @@ pub(super) fn apply_action(
             changed = true;
         }
         UiAction::SetLanguage(_) => {}
-        UiAction::CheckUpdates => unreachable!("update check is handled by the app loop"),
         UiAction::OpenConfig => {
             let _ = std::process::Command::new("notepad.exe")
                 .arg(store.path())
@@ -99,10 +94,9 @@ pub(super) fn apply_action(
         UiAction::Reload => {
             *settings = store.load_with_autostart_default(autostart::enabled()?)?;
             *state = registry::read_state(settings)?;
-            registry::sync_desktop_names(state)?;
             changed = true;
         }
-        UiAction::Exit => unreachable!("exit action is handled by the app loop"),
+        UiAction::Switch(_) | UiAction::CheckUpdates | UiAction::Exit => {}
     }
     Ok(if changed {
         ActionOutcome::Persist

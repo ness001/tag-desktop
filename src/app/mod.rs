@@ -23,7 +23,7 @@ use crate::{
 };
 
 use actions::{apply_action, switch_delta_for_guid, ActionOutcome};
-use updater::{handle_update_event, spawn_update_check};
+use updater::UpdateCoordinator;
 
 pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Result<()> {
     let store = SettingsStore::new()?;
@@ -58,7 +58,8 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
     )
     .map_err(io::Error::other)?;
 
-    spawn_update_check(events_tx.clone(), window.wake_handle(), false);
+    let mut updater = UpdateCoordinator::default();
+    updater.spawn_check(events_tx.clone(), window.wake_handle(), false);
 
     let mut pending_registry = false;
     let mut should_exit = false;
@@ -83,14 +84,18 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                 Ok(AppEvent::Watch(WatchMessage::Error(message))) => {
                     eprintln!("Registry watcher: {message}")
                 }
-                Ok(AppEvent::Action(UiAction::Exit)) => should_exit = true,
+                Ok(AppEvent::Action(UiAction::Exit)) => {
+                    should_exit = true;
+                    break;
+                }
                 Ok(AppEvent::Action(UiAction::Switch(guid))) => switch_guid = Some(guid),
                 Ok(AppEvent::Action(UiAction::CheckUpdates)) => {
-                    spawn_update_check(events_tx.clone(), window.wake_handle(), true);
+                    updater.spawn_check(events_tx.clone(), window.wake_handle(), true);
                 }
                 Ok(AppEvent::Update(event)) => {
-                    if handle_update_event(event, &settings, &events_tx, window.wake_handle()) {
+                    if updater.handle_event(event, &settings, &events_tx, window.wake_handle()) {
                         should_exit = true;
+                        break;
                     }
                 }
                 Ok(AppEvent::Action(action)) => {
@@ -126,7 +131,7 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                 state = next;
                 should_refresh = true;
             }
-            if settings_changed || should_refresh {
+            if settings_changed {
                 store.save(&settings)?;
             }
             if let Some(guid) = switch_guid {
@@ -136,26 +141,11 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
             }
         }
 
-        if pending_registry {
-            pending_registry = false;
-            let saved_settings = settings.clone();
-            let next = registry::read_state(&mut settings)?;
-            registry::sync_desktop_names(&next)?;
-            let settings_changed = settings != saved_settings;
-            if next != state {
-                desktop_switched = next.active_index != state.active_index;
-                state = next;
-                should_refresh = true;
-            }
-            if settings_changed || should_refresh {
-                store.save(&settings)?;
-            }
-        }
-
         if should_refresh {
             if let Some(active) = state.active() {
                 overlay_state.update(active.clone(), settings.keep_overlay);
             } else {
+                overlay_state.desktop = None;
                 overlay_state.visible = false;
             }
             update_overlay(
@@ -200,7 +190,7 @@ fn update_overlay(
         desktop.map(|desktop| desktop.name.as_str()),
         desktop.map(|desktop| desktop.index),
         desktop.map(|desktop| desktop.color.as_str()),
-        overlay.visible || desktop_switched,
+        desktop.is_some() && (overlay.visible || desktop_switched),
         settings.keep_overlay,
         position,
     )
