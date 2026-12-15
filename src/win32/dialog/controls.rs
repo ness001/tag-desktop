@@ -1,4 +1,4 @@
-use std::{io, mem, ptr};
+use std::{io, mem};
 
 use windows::{
     core::PCWSTR,
@@ -19,12 +19,12 @@ use windows::{
             },
             HiDpi::GetDpiForSystem,
             WindowsAndMessaging::{
-                CreateWindowExW, EnumChildWindows, GetClientRect, GetDlgItem, GetScrollInfo,
-                GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowLongPtrW,
-                SetWindowPos, SetWindowTextW, SystemParametersInfoW, ES_AUTOHSCROLL, GWLP_USERDATA,
-                HMENU, NONCLIENTMETRICSW, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
-                SIF_TRACKPOS, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOZORDER, WINDOW_STYLE,
-                WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+                CreateWindowExW, EnumChildWindows, GetClientRect, GetDlgItem, GetParent,
+                GetScrollInfo, GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowPos,
+                SetWindowTextW, SystemParametersInfoW, ES_AUTOHSCROLL, HMENU, NONCLIENTMETRICSW,
+                SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS,
+                SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOZORDER, WINDOW_STYLE, WM_SETFONT,
+                WS_BORDER, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
             },
         },
     },
@@ -40,7 +40,6 @@ use super::{
 };
 
 const DEFAULT_COLORREF: u32 = 0x00EB_6325;
-static mut CHOOSE_CUSTOM: [COLORREF; 16] = [COLORREF(0); 16];
 
 pub(super) unsafe fn position_control(
     hwnd: HWND,
@@ -208,7 +207,9 @@ pub(super) unsafe fn scroll_by_command(hwnd: HWND, data: &mut DialogData, comman
         fMask: SIF_POS | SIF_TRACKPOS | SIF_PAGE,
         ..Default::default()
     };
-    let _ = GetScrollInfo(hwnd, SB_VERT, &mut scroll);
+    if GetScrollInfo(hwnd, SB_VERT, &mut scroll).is_err() {
+        return;
+    }
     let page = scroll.nPage as i32;
     let next = match command {
         0 => data.scroll_position - scale(ROW_HEIGHT, data.dpi),
@@ -257,7 +258,6 @@ pub(super) unsafe fn update_scroll(hwnd: HWND, data: &mut DialogData, position: 
         nPos: data.scroll_position,
         ..Default::default()
     };
-    let previous_viewport_data = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     let _ = SetScrollInfo(hwnd, SB_VERT, &info, true);
 
     for (index, row) in data.rows.iter().enumerate() {
@@ -291,7 +291,6 @@ pub(super) unsafe fn update_scroll(hwnd: HWND, data: &mut DialogData, position: 
             );
         }
     }
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous_viewport_data);
 }
 
 pub(super) unsafe fn draw_swatch(data: &DialogData, item: *const DRAWITEMSTRUCT) -> bool {
@@ -306,7 +305,14 @@ pub(super) unsafe fn draw_swatch(data: &DialogData, item: *const DRAWITEMSTRUCT)
     else {
         return false;
     };
-    let color = colorref_from_hex(&get_text(data.viewport, row.ids.color));
+    let color = if let Some(controls) = row.controls {
+        let mut buffer = [0u16; 32];
+        let copied = GetWindowTextW(controls.color, &mut buffer).max(0) as usize;
+        let text = String::from_utf16_lossy(&buffer[..copied.min(buffer.len())]);
+        colorref_from_hex(&text)
+    } else {
+        colorref_from_hex(&get_text(data.viewport, row.ids.color))
+    };
     let brush = CreateSolidBrush(color);
     if brush.0.is_null() {
         return false;
@@ -390,13 +396,14 @@ pub(super) fn colorref_from_hex(value: &str) -> COLORREF {
     COLORREF(((rgb & 0x0000FF) << 16) | (rgb & 0x00FF00) | ((rgb & 0xFF0000) >> 16))
 }
 
-pub(super) unsafe fn choose_color(hwnd: HWND, color_id: i32) {
+pub(super) unsafe fn choose_color(hwnd: HWND, color_id: i32, custom_colors: &mut [COLORREF; 16]) {
     let color = colorref_from_hex(&get_text(hwnd, color_id));
+    let owner = GetParent(hwnd).unwrap_or(hwnd);
     let mut cc = CHOOSECOLORW {
         lStructSize: mem::size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: hwnd,
+        hwndOwner: owner,
         rgbResult: color,
-        lpCustColors: ptr::addr_of_mut!(CHOOSE_CUSTOM).cast::<COLORREF>(),
+        lpCustColors: custom_colors.as_mut_ptr(),
         Flags: CC_FULLOPEN | CC_RGBINIT,
         ..Default::default()
     };

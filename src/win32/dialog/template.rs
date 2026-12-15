@@ -17,7 +17,7 @@ fn dialog_style() -> u32 {
     DIALOG_STYLE
 }
 
-pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings) -> Vec<u8> {
+pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings) -> Vec<u32> {
     let mut out = Vec::new();
     push_u32(&mut out, dialog_style());
     push_u32(&mut out, 0);
@@ -86,7 +86,9 @@ pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings
             title: strings.dialog_cancel,
         },
     );
-    out
+    align4(&mut out);
+    let (chunks, _) = out.as_chunks::<4>();
+    chunks.iter().copied().map(u32::from_ne_bytes).collect()
 }
 
 struct DialogItem {

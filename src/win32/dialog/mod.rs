@@ -7,7 +7,7 @@ use std::{io, mem, sync::OnceLock};
 use windows::{
     core::PCWSTR,
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             DeleteObject, GetMonitorInfoW, GetSysColorBrush, InvalidateRect, MonitorFromPoint,
             COLOR_BTNFACE, HFONT, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -80,6 +80,7 @@ struct DialogData {
     font: HFONT,
     dpi: u32,
     layout: Layout,
+    custom_colors: [COLORREF; 16],
     strings: &'static crate::i18n::Strings,
 }
 
@@ -122,6 +123,7 @@ pub fn edit_all_desktops(
         font: HFONT::default(),
         dpi: 96,
         layout: layout(desktops.len()),
+        custom_colors: [COLORREF(0); 16],
         strings,
     });
     let result = unsafe {
@@ -222,6 +224,13 @@ unsafe extern "system" fn dialog_proc(
             return 1;
         }
     }
+    if message == WM_MOUSEWHEEL {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut DialogData;
+        if !ptr.is_null() && !(*ptr).viewport.0.is_null() {
+            let _ = SendMessageW((*ptr).viewport, WM_MOUSEWHEEL, wparam, lparam);
+            return 1;
+        }
+    }
     if message != WM_COMMAND {
         return 0;
     }
@@ -303,13 +312,13 @@ unsafe fn relayout_dialog(hwnd: HWND, data: &mut DialogData, point: POINT) -> io
         bottom: height,
     };
     AdjustWindowRectExForDpi(&mut outer, style, false, ex_style, data.dpi).map_err(to_io)?;
-    let outer_width = outer.right - outer.left;
+    let work_width = (info.rcWork.right - info.rcWork.left).max(1);
+    let outer_width = (outer.right - outer.left).min(work_width);
     let outer_height = outer.bottom - outer.top;
-    let x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - outer_width) / 2;
-    let y = info.rcWork.top + (info.rcWork.bottom - info.rcWork.top - outer_height) / 2;
-    let previous_dialog_data = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-    let previous_viewport_data = SetWindowLongPtrW(data.viewport, GWLP_USERDATA, 0);
-    let move_result = SetWindowPos(
+    let x = (info.rcWork.left + (work_width - outer_width) / 2).max(info.rcWork.left);
+    let y = (info.rcWork.top + (info.rcWork.bottom - info.rcWork.top - outer_height) / 2)
+        .max(info.rcWork.top);
+    SetWindowPos(
         hwnd,
         HWND::default(),
         x,
@@ -317,10 +326,8 @@ unsafe fn relayout_dialog(hwnd: HWND, data: &mut DialogData, point: POINT) -> io
         outer_width,
         outer_height,
         SWP_NOZORDER | SWP_NOACTIVATE,
-    );
-    SetWindowLongPtrW(data.viewport, GWLP_USERDATA, previous_viewport_data);
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous_dialog_data);
-    move_result.map_err(to_io)?;
+    )
+    .map_err(to_io)?;
     for (id, x, width) in [
         (HEADER_DESKTOP_ID, ROW_LABEL_X, ROW_LABEL_WIDTH),
         (HEADER_NAME_ID, NAME_X, NAME_WIDTH),
@@ -409,7 +416,7 @@ unsafe extern "system" fn viewport_proc(
     if message == WM_COMMAND && (wparam.0 >> 16) & 0xffff == 0 {
         let id = (wparam.0 & 0xffff) as i32;
         if let Some(color_id) = picker_color_id(&(*ptr).rows, id) {
-            choose_color(hwnd, color_id);
+            choose_color(hwnd, color_id, &mut (*ptr).custom_colors);
             return LRESULT(0);
         }
     }
