@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+};
 
 const PALETTE: [&str; 8] = [
     "#2563EB", "#059669", "#D97706", "#E11D48", "#7C3AED", "#0891B2", "#DB2777", "#4F46E5",
@@ -30,6 +34,7 @@ pub enum OverlayPosition {
     BottomLeft,
     #[default]
     BottomRight,
+    Center,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -65,6 +70,15 @@ impl Default for Settings {
 
 impl Settings {
     pub fn ensure_desktop(&mut self, guid: &str, fallback_name: &str) -> DesktopPreference {
+        self.ensure_desktop_avoiding(guid, fallback_name, &BTreeSet::new())
+    }
+
+    pub fn ensure_desktop_avoiding(
+        &mut self,
+        guid: &str,
+        fallback_name: &str,
+        unavailable_colors: &BTreeSet<String>,
+    ) -> DesktopPreference {
         let preference = self.desktops.entry(guid.to_owned()).or_default();
         if preference.name.trim().is_empty() {
             preference.name = fallback_name.trim().to_owned();
@@ -73,7 +87,9 @@ impl Settings {
         }
 
         preference.color = normalize_color(&preference.color)
-            .unwrap_or_else(|_| PALETTE[stable_hash(guid) as usize % PALETTE.len()].to_owned());
+            .ok()
+            .filter(|color| !unavailable_colors.contains(color))
+            .unwrap_or_else(|| available_color(guid, unavailable_colors));
         preference.clone()
     }
 
@@ -195,7 +211,13 @@ fn decode_settings(text: &str, autostart_default: bool) -> io::Result<(Settings,
     sanitize_enum(
         table,
         "overlay_position",
-        &["top-left", "top-right", "bottom-left", "bottom-right"],
+        &[
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+            "center",
+        ],
         "bottom-right",
         &mut migrated,
     );
@@ -290,6 +312,25 @@ pub fn normalize_color(value: &str) -> io::Result<String> {
     ))
 }
 
+fn available_color(guid: &str, unavailable_colors: &BTreeSet<String>) -> String {
+    let start = stable_hash(guid) as usize % PALETTE.len();
+    if let Some(color) = (0..PALETTE.len())
+        .map(|offset| PALETTE[(start + offset) % PALETTE.len()])
+        .find(|color| !unavailable_colors.contains(*color))
+    {
+        return color.to_owned();
+    }
+
+    let mut candidate = stable_hash(guid);
+    loop {
+        let color = format!("#{:06X}", candidate & 0x00FF_FFFF);
+        if !unavailable_colors.contains(&color) {
+            return color;
+        }
+        candidate = candidate.wrapping_add(1);
+    }
+}
+
 fn stable_hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
@@ -299,6 +340,7 @@ fn stable_hash(s: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{decode_settings, normalize_color, BadgeMode, DesktopPreference, Settings};
+    use std::collections::BTreeSet;
 
     #[test]
     fn normalizes_color() {
@@ -313,6 +355,30 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(second.name, "Desktop 1");
         assert!(!second.color.is_empty());
+    }
+
+    #[test]
+    fn avoids_unavailable_palette_colors_deterministically() {
+        let mut settings = Settings::default();
+        let first = settings.ensure_desktop("{A}", "Desktop 1");
+        let unavailable = BTreeSet::from([first.color.clone()]);
+        let second = settings.ensure_desktop_avoiding("{B}", "Desktop 2", &unavailable);
+        assert_ne!(first.color, second.color);
+
+        let mut repeated = Settings::default();
+        let repeated_second = repeated.ensure_desktop_avoiding("{B}", "Desktop 2", &unavailable);
+        assert_eq!(second.color, repeated_second.color);
+    }
+
+    #[test]
+    fn generates_unique_fallback_when_palette_is_exhausted() {
+        let unavailable = BTreeSet::from_iter(super::PALETTE.map(str::to_owned));
+        let mut settings = Settings::default();
+        let preference = settings.ensure_desktop_avoiding("{ID}", "Desktop", &unavailable);
+        assert!(!unavailable.contains(&preference.color));
+        assert!(super::PALETTE
+            .iter()
+            .all(|color| *color != preference.color));
     }
 
     #[test]
@@ -465,10 +531,10 @@ start_with_windows = false"##,
     fn settings_selections_serialize_and_round_trip() {
         let (mut settings, _) = decode_settings("", false).unwrap();
         settings.badge_mode = BadgeMode::Initial;
-        settings.overlay_position = super::OverlayPosition::TopLeft;
+        settings.overlay_position = super::OverlayPosition::Center;
         let text = toml::to_string_pretty(&settings).unwrap();
         let (round_trip, _) = decode_settings(&text, false).unwrap();
         assert_eq!(round_trip.badge_mode, BadgeMode::Initial);
-        assert_eq!(round_trip.overlay_position, super::OverlayPosition::TopLeft);
+        assert_eq!(round_trip.overlay_position, super::OverlayPosition::Center);
     }
 }

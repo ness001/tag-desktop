@@ -18,6 +18,7 @@ use crate::{
     win32::{
         autostart, hotkey,
         overlay::OverlayWindow,
+        virtual_desktop,
         window::{HiddenWindow, PumpEvent},
     },
 };
@@ -136,7 +137,9 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
             }
             if let Some(guid) = switch_guid {
                 if let Some(delta) = switch_delta_for_guid(&state, &guid) {
-                    hotkey::switch_by_delta(delta)?;
+                    if delta != 0 && virtual_desktop::switch_to_guid(&guid).is_err() {
+                        hotkey::switch_by_delta(delta)?;
+                    }
                 }
             }
         }
@@ -185,6 +188,7 @@ fn update_overlay(
         OverlayPosition::TopRight => "top-right",
         OverlayPosition::BottomLeft => "bottom-left",
         OverlayPosition::BottomRight => "bottom-right",
+        OverlayPosition::Center => "center",
     };
     window.update(
         desktop.map(|desktop| desktop.name.as_str()),

@@ -1,4 +1,4 @@
-use std::io;
+use std::{collections::BTreeSet, io};
 
 use crate::{
     config::Settings,
@@ -22,6 +22,30 @@ pub fn format_guid(bytes: &[u8]) -> io::Result<String> {
     ))
 }
 
+fn assign_unique_colors(settings: &mut Settings, guids: &[String]) {
+    let mut saved_colors = std::collections::BTreeMap::new();
+    let mut unavailable_colors = BTreeSet::new();
+    for guid in guids {
+        if let Some(preference) = settings.desktops.get(guid) {
+            if let Ok(color) = crate::config::normalize_color(&preference.color) {
+                if unavailable_colors.insert(color.clone()) {
+                    saved_colors.insert(guid.clone(), color);
+                }
+            }
+        }
+    }
+
+    for guid in guids {
+        if let Some(color) = saved_colors.remove(guid) {
+            unavailable_colors.remove(&color);
+        }
+        let preference = settings.ensure_desktop_avoiding(guid, "", &unavailable_colors);
+        if !unavailable_colors.contains(&preference.color) {
+            unavailable_colors.insert(preference.color);
+        }
+    }
+}
+
 pub fn read_state(settings: &mut Settings) -> io::Result<DesktopState> {
     let (ids, current) = winreg::read_desktop_values()?;
     if ids.len() % 16 != 0 {
@@ -39,6 +63,8 @@ pub fn read_state(settings: &mut Settings) -> io::Result<DesktopState> {
         settings.retain_desktops(&guids);
     }
     let active_index = resolve_active_index(&guids, current.as_deref());
+    assign_unique_colors(settings, &guids);
+
     let mut desktops = Vec::with_capacity(guids.len());
     for (index, guid) in guids.into_iter().enumerate() {
         let registry_name = winreg::read_desktop_name(&guid)?.unwrap_or_default();
@@ -88,7 +114,45 @@ pub fn sync_desktop_names(state: &DesktopState) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_guid, resolve_active_index};
+    use super::{assign_unique_colors, format_guid, resolve_active_index};
+    use crate::config::Settings;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn duplicate_saved_colors_are_reassigned_in_desktop_order() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[
+                ("{A}".into(), "A".into(), "#4F46E5".into()),
+                ("{B}".into(), "B".into(), "#4F46E5".into()),
+                ("{C}".into(), "C".into(), "#4F46E5".into()),
+            ])
+            .unwrap();
+        let guids = vec!["{A}".into(), "{B}".into(), "{C}".into()];
+
+        assign_unique_colors(&mut settings, &guids);
+
+        let colors: BTreeSet<_> = guids
+            .iter()
+            .map(|guid| settings.desktops[guid].color.clone())
+            .collect();
+        assert_eq!(colors.len(), guids.len());
+        assert_eq!(settings.desktops["{A}"].color, "#4F46E5");
+    }
+
+    #[test]
+    fn preserves_unique_saved_colors_even_when_later_in_order() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[("{B}".into(), "B".into(), "#2563EB".into())])
+            .unwrap();
+
+        assign_unique_colors(&mut settings, &["{A}".into(), "{B}".into()]);
+
+        assert_eq!(settings.desktops["{B}"].color, "#2563EB");
+        assert_ne!(settings.desktops["{A}"].color, "#2563EB");
+    }
+
     #[test]
     fn formats_mixed_endian_guid() {
         let bytes = [

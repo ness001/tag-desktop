@@ -2,7 +2,7 @@
 
 A lightweight Windows system-tray app that lets you name, color-code, and quickly spot which virtual desktop you are on.
 
-![Tag Desktop](assets/twitter-preview.png)
+![Tag Desktop](assets/poster_en.png)
 
 ## Install
 
@@ -19,7 +19,7 @@ A lightweight Windows system-tray app that lets you name, color-code, and quickl
 - **Switch desktops:** Right-click the tray icon and click any desktop in the list.
 - **Customize tray & overlay:** Right-click the tray icon to:
   - Toggle **Pin Overlay** to keep the corner overlay visible all the time (saved as `keep_overlay` in config).
-  - Choose **Overlay Position** (Top Left, Top Right, Bottom Left, Bottom Right).
+  - Choose **Overlay Position** (Top Left, Top Right, Bottom Left, Bottom Right, Center).
   - Choose **Badge Mode** (Desktop Number or Name Initial).
   - Enable **Start with Windows** so Tag Desktop launches automatically at sign-in.
 

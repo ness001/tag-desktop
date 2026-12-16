@@ -33,6 +33,7 @@ const COMMAND_POSITION_TOP_LEFT: u32 = 310;
 const COMMAND_POSITION_TOP_RIGHT: u32 = 311;
 const COMMAND_POSITION_BOTTOM_LEFT: u32 = 312;
 const COMMAND_POSITION_BOTTOM_RIGHT: u32 = 313;
+const COMMAND_POSITION_CENTER: u32 = 314;
 const COMMAND_LANG_AUTO: u32 = 320;
 const COMMAND_LANG_EN: u32 = 321;
 const COMMAND_LANG_ZH_CN: u32 = 322;
@@ -178,6 +179,7 @@ fn position_command(command: u32) -> Option<OverlayPosition> {
         COMMAND_POSITION_TOP_RIGHT => Some(OverlayPosition::TopRight),
         COMMAND_POSITION_BOTTOM_LEFT => Some(OverlayPosition::BottomLeft),
         COMMAND_POSITION_BOTTOM_RIGHT => Some(OverlayPosition::BottomRight),
+        COMMAND_POSITION_CENTER => Some(OverlayPosition::Center),
         _ => None,
     }
 }
@@ -306,6 +308,12 @@ fn overlay_position_menu(position: OverlayPosition, s: &i18n::Strings) -> HMENU 
         s.pos_bottom_right,
         position_is_checked(position, OverlayPosition::BottomRight),
     );
+    append_menu_item(
+        menu,
+        COMMAND_POSITION_CENTER,
+        s.pos_center,
+        position_is_checked(position, OverlayPosition::Center),
+    );
     menu
 }
 
@@ -353,6 +361,10 @@ mod tests {
             setting_action(313),
             Some(UiAction::SetOverlayPosition(OverlayPosition::BottomRight))
         ));
+        assert!(matches!(
+            setting_action(314),
+            Some(UiAction::SetOverlayPosition(OverlayPosition::Center))
+        ));
         assert!(setting_action(999).is_none());
     }
 
@@ -384,6 +396,7 @@ mod tests {
             OverlayPosition::TopRight,
             OverlayPosition::BottomLeft,
             OverlayPosition::BottomRight,
+            OverlayPosition::Center,
         ] {
             assert!(position_is_checked(selected, selected));
             assert!(

@@ -19,12 +19,13 @@ use windows::{
             Input::KeyboardAndMouse::SetFocus,
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DialogBoxIndirectParamW, EndDialog, GetCursorPos,
-                GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowLongW, MessageBoxW,
+                GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowLongW, LoadImageW, MessageBoxW,
                 RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos, DLGTEMPLATE,
-                GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HMENU, IDCANCEL, IDOK, MB_ICONWARNING,
-                MB_OK, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG, WM_MOUSEWHEEL,
-                WM_VSCROLL, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE, WS_VSCROLL,
+                GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HMENU, ICON_BIG, ICON_SMALL, IDCANCEL, IDOK,
+                IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MB_ICONWARNING, MB_OK, SWP_NOACTIVATE,
+                SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_DESTROY,
+                WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG, WM_MOUSEWHEEL, WM_SETICON, WM_VSCROLL,
+                WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE, WS_VSCROLL,
             },
         },
     },
@@ -279,6 +280,7 @@ unsafe extern "system" fn dialog_proc(
 }
 
 unsafe fn initialize_dialog(hwnd: HWND, data: &mut DialogData) -> io::Result<()> {
+    apply_app_icon(hwnd);
     data.font = system_message_font(data.dpi)?;
     apply_font(hwnd, data.font);
     create_viewport(hwnd, data)?;
@@ -286,6 +288,37 @@ unsafe fn initialize_dialog(hwnd: HWND, data: &mut DialogData) -> io::Result<()>
     let mut point = POINT::default();
     GetCursorPos(&mut point).map_err(to_io)?;
     relayout_dialog(hwnd, data, point)
+}
+
+unsafe fn apply_app_icon(hwnd: HWND) {
+    let Ok(module) = GetModuleHandleW(None) else {
+        return;
+    };
+    #[allow(clippy::manual_dangling_ptr)]
+    let icon_id = PCWSTR(1usize as *const u16);
+    if let Ok(big) = LoadImageW(
+        module,
+        icon_id,
+        IMAGE_ICON,
+        0,
+        0,
+        LR_DEFAULTSIZE | LR_SHARED,
+    ) {
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            WPARAM(ICON_BIG as usize),
+            LPARAM(big.0 as isize),
+        );
+    }
+    if let Ok(small) = LoadImageW(module, icon_id, IMAGE_ICON, 16, 16, LR_SHARED) {
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            WPARAM(ICON_SMALL as usize),
+            LPARAM(small.0 as isize),
+        );
+    }
 }
 
 unsafe fn relayout_dialog(hwnd: HWND, data: &mut DialogData, point: POINT) -> io::Result<()> {

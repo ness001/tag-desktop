@@ -4,6 +4,7 @@ pub mod hotkey;
 pub mod http;
 pub mod overlay;
 pub mod registry;
+pub mod virtual_desktop;
 pub mod window;
 
 use std::io;

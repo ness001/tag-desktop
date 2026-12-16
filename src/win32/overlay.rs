@@ -258,15 +258,23 @@ fn overlay_rect(work: RECT, dpi: u32, position: &str) -> RECT {
     let margin_y = scaled(MARGIN, dpi).min(work_height / 4);
     let width = scaled(WIDTH, dpi).min((work_width - 2 * margin_x).max(1));
     let height = scaled(HEIGHT, dpi).min((work_height - 2 * margin_y).max(1));
-    let left = if position.ends_with("left") {
-        work.left + margin_x
+    let (left, top) = if position == "center" {
+        (
+            work.left + (work_width - width).max(0) / 2,
+            work.top + (work_height - height).max(0) / 2,
+        )
     } else {
-        work.right - margin_x - width
-    };
-    let top = if position.starts_with("top") {
-        work.top + margin_y
-    } else {
-        work.bottom - margin_y - height
+        let left = if position.ends_with("left") {
+            work.left + margin_x
+        } else {
+            work.right - margin_x - width
+        };
+        let top = if position.starts_with("top") {
+            work.top + margin_y
+        } else {
+            work.bottom - margin_y - height
+        };
+        (left, top)
     };
     RECT {
         left,
@@ -546,13 +554,28 @@ mod tests {
             bottom: 880,
         };
         for dpi in [96, 144, 192] {
-            for corner in ["top-left", "top-right", "bottom-left", "bottom-right"] {
+            for corner in [
+                "top-left",
+                "top-right",
+                "bottom-left",
+                "bottom-right",
+                "center",
+            ] {
                 let rect = overlay_rect(work, dpi, corner);
                 assert!(rect.left >= work.left && rect.right <= work.right);
                 assert!(rect.top >= work.top && rect.bottom <= work.bottom);
                 assert_eq!(rect.right - rect.left, scaled(360, dpi));
                 assert_eq!(rect.bottom - rect.top, scaled(68, dpi));
-                if corner.ends_with("left") {
+                if corner == "center" {
+                    assert_eq!(
+                        rect.left,
+                        work.left + (work.right - work.left - scaled(360, dpi)) / 2
+                    );
+                    assert_eq!(
+                        rect.top,
+                        work.top + (work.bottom - work.top - scaled(68, dpi)) / 2
+                    );
+                } else if corner.ends_with("left") {
                     assert_eq!(rect.left, work.left + scaled(18, dpi));
                 } else {
                     assert_eq!(rect.right, work.right - scaled(18, dpi));
@@ -569,7 +592,13 @@ mod tests {
             right: 100,
             bottom: 50,
         };
-        for corner in ["top-left", "top-right", "bottom-left", "bottom-right"] {
+        for corner in [
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+            "center",
+        ] {
             let rect = overlay_rect(work, 192, corner);
             assert!(rect.left >= work.left && rect.right <= work.right);
             assert!(rect.top >= work.top && rect.bottom <= work.bottom);
