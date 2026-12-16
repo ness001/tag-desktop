@@ -6,7 +6,7 @@ Thanks for your interest in contributing to Tag Desktop!
 
 - `tag-desktop` is a native, lightweight Windows system-tray utility written in Rust.
 - Virtual desktop state is read from the current user's Windows registry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops`).
-- The app intentionally avoids undocumented virtual-desktop COM interfaces (such as `IVirtualDesktopManagerInternal`).
+- Direct desktop switching uses `IVirtualDesktopManagerInternal::SwitchDesktop` (`src/win32/virtual_desktop.rs`) with automatic fallback to `SendInput` (`Win+Ctrl+Left/Right` in `src/win32/hotkey.rs`) if the COM interface is unavailable on a Windows build.
 
 ## Requirements
 

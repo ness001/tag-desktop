@@ -45,7 +45,7 @@ src/win32/virtual_desktop.rs   # COM direct virtual desktop switching
 src/win32/window.rs            # hidden message-only window & tray host
 ```
 - Keep supporting `mod.rs` files within `app/`, `config/`, `desktop/`, `ui/`, `ui/tray/`, `update/`, `win32/`, and `win32/dialog/`.
-- **No source files in project root.** Root files are limited to `Cargo.toml`, `Cargo.lock`, `build.rs`, `AGENTS.md`, `CONTRIBUTING.md`, `LICENSE`, and `README.md` (plus asset/script directories such as `assets/app.ico`, `assets/poster_en.png`, `assets/poster_zh.png`, and `scripts/generate-poster.ps1`).
+- **No source files in project root.** Root files are limited to `Cargo.toml`, `Cargo.lock`, `build.rs`, `AGENTS.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, and `README_zh-CN.md` (plus asset/script directories such as `assets/app.ico`, `assets/poster_en.png`, `assets/poster_zh.png`, and `scripts/generate-poster.ps1`).
 - Keep each `.rs` file focused, ideally about 120–150 lines; split helpers when it grows beyond that.
 - Before creating or refactoring multiple files, show the updated directory tree first.
 

@@ -2,6 +2,12 @@
 name = "tag-desktop"
 version = "0.1.0"
 edition = "2021"
+description = "Lightweight Windows system-tray app to name and color-code virtual desktops"
+repository = "https://github.com/ness001/tag-desktop"
+license = "MIT"
+readme = "README.md"
+keywords = ["windows", "virtual-desktop", "tray", "utility"]
+categories = ["gui", "os::windows-apis"]
 build = "build.rs"
 
 [dependencies]
