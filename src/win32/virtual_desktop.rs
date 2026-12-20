@@ -7,28 +7,31 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::IObjectArray;
 
-const CLSID_IMMERSIVE_SHELL: GUID = GUID::from_u128(0xC2F03A33_21F5_47FA_B4BB_156362A2F239);
-const CLSID_VIRTUAL_DESKTOP_MANAGER_INTERNAL: GUID =
+pub(super) const CLSID_IMMERSIVE_SHELL: GUID =
+    GUID::from_u128(0xC2F03A33_21F5_47FA_B4BB_156362A2F239);
+pub(super) const CLSID_VIRTUAL_DESKTOP_MANAGER_INTERNAL: GUID =
     GUID::from_u128(0xC5E0CDCA_7B6E_41B2_9FC4_D93975CC467B);
 
-struct ComVersion {
-    manager_iid: GUID,
-    desktop_iid: GUID,
+pub(super) struct ComVersion {
+    pub manager_iid: GUID,
+    pub desktop_iid: GUID,
     /// Vtable slot indices on `IVirtualDesktopManagerInternal`
-    get_desktops_slot: usize,
-    switch_desktop_slot: usize,
+    pub get_desktops_slot: usize,
+    pub move_view_slot: usize,
+    pub switch_desktop_slot: usize,
     /// Whether `GetDesktops` takes a leading `HMONITOR` parameter (Win11 21H2–22H2 early)
-    get_desktops_takes_monitor: bool,
+    pub get_desktops_takes_monitor: bool,
     /// Vtable slot index of `GetID(GUID *pGuid)` on `IVirtualDesktop`
-    get_id_slot: usize,
+    pub get_id_slot: usize,
 }
 
-const VERSIONS: &[ComVersion] = &[
+pub(super) const VERSIONS: &[ComVersion] = &[
     // Windows 11 24H2 / 25H2 (26100+) and 23H2 late cumulative updates
     ComVersion {
         manager_iid: GUID::from_u128(0x53F5CA0B_158F_4124_900C_057158060B27),
         desktop_iid: GUID::from_u128(0x3F07F4BE_B107_441A_AF0F_39D82529072C),
         get_desktops_slot: 7,
+        move_view_slot: 8,
         switch_desktop_slot: 9,
         get_desktops_takes_monitor: false,
         get_id_slot: 4,
@@ -38,6 +41,7 @@ const VERSIONS: &[ComVersion] = &[
         manager_iid: GUID::from_u128(0xA3175F2D_239C_4BD2_8AA0_EEBA8B0B138E),
         desktop_iid: GUID::from_u128(0x3F07F4BE_B107_441A_AF0F_39D82529072C),
         get_desktops_slot: 7,
+        move_view_slot: 8,
         switch_desktop_slot: 9,
         get_desktops_takes_monitor: false,
         get_id_slot: 4,
@@ -47,6 +51,7 @@ const VERSIONS: &[ComVersion] = &[
         manager_iid: GUID::from_u128(0xB2F925B9_5A0F_4D2E_9F4D_2B1507593C10),
         desktop_iid: GUID::from_u128(0x536D3495_B208_4CC9_AE26_DE8111275BF8),
         get_desktops_slot: 7,
+        move_view_slot: 8,
         switch_desktop_slot: 9,
         get_desktops_takes_monitor: true,
         get_id_slot: 4,
@@ -56,16 +61,17 @@ const VERSIONS: &[ComVersion] = &[
         manager_iid: GUID::from_u128(0xF31574D6_B682_4CDC_BD56_1827860ABEC6),
         desktop_iid: GUID::from_u128(0xFF72FFDD_BE7E_43FC_9C03_AD81681E88E4),
         get_desktops_slot: 7,
+        move_view_slot: 8,
         switch_desktop_slot: 9,
         get_desktops_takes_monitor: false,
         get_id_slot: 4,
     },
 ];
 
-struct ComGuard(bool);
+pub(super) struct ComGuard(bool);
 
 impl ComGuard {
-    fn init() -> Self {
+    pub(super) fn init() -> Self {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         Self(hr.is_ok())
     }
@@ -172,7 +178,7 @@ fn switch_via_manager(manager: &IUnknown, version: &ComVersion, target: &GUID) -
     ))
 }
 
-fn parse_guid(value: &str) -> io::Result<GUID> {
+pub(super) fn parse_guid(value: &str) -> io::Result<GUID> {
     let trimmed = value
         .trim()
         .strip_prefix('{')

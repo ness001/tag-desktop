@@ -2,7 +2,13 @@ mod controls;
 mod layout;
 mod template;
 
-use std::{io, mem, sync::OnceLock};
+use std::{
+    io, mem,
+    sync::{
+        atomic::{AtomicIsize, Ordering},
+        OnceLock,
+    },
+};
 
 use windows::{
     core::PCWSTR,
@@ -20,39 +26,62 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DialogBoxIndirectParamW, EndDialog, GetCursorPos,
                 GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowLongW, LoadImageW, MessageBoxW,
-                RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos, DLGTEMPLATE,
-                GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HMENU, ICON_BIG, ICON_SMALL, IDCANCEL, IDOK,
-                IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MB_ICONWARNING, MB_OK, SWP_NOACTIVATE,
-                SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_DESTROY,
-                WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG, WM_MOUSEWHEEL, WM_SETICON, WM_VSCROLL,
-                WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE, WS_VSCROLL,
+                RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+                ShowWindow, DLGTEMPLATE, GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HMENU, ICON_BIG,
+                ICON_SMALL, IDCANCEL, IDOK, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MB_ICONWARNING,
+                MB_OK, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG,
+                WM_MOUSEWHEEL, WM_SETICON, WM_VSCROLL, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+                WS_VISIBLE, WS_VSCROLL,
             },
         },
     },
 };
 
+use crate::config::{BadgeMode, Language, OverlayPosition};
+
 use controls::{
-    apply_font, apply_font_to_children, choose_color, collect_edits, create_row_controls,
-    draw_swatch, ensure_row_visible, picker_color_id, position_control, scroll_by_command,
+    apply_font, apply_font_to_children, choose_color, collect_display_edit, collect_edits,
+    create_row_controls, create_settings_controls, draw_swatch, ensure_row_visible,
+    picker_color_id, position_control, position_settings_controls, scroll_by_command,
     system_message_font, to_io, update_scroll,
 };
 use layout::{
     layout, layout_with_limit, row_ids, scale, scale_signed, scale_size, unscale, viewport_rect,
-    Layout, RowIds, BUTTON_HEIGHT, BUTTON_WIDTH, COLOR_WIDTH, FOOTER_HEIGHT, HEADER_HEIGHT,
-    HEADER_HEIGHT_CONTROL, HEADER_Y, LAYOUT_BUTTON_CANCEL_X, LAYOUT_BUTTON_SAVE_X, MAX_ROWS,
-    NAME_WIDTH, NAME_X, ROW_HEIGHT, ROW_LABEL_WIDTH, ROW_LABEL_X, SWATCH_X,
+    Layout, RowIds, BUTTON_HEIGHT, BUTTON_WIDTH, COLOR_WIDTH, FOOTER_HEIGHT, HEADER_COLOR_X,
+    HEADER_DESKTOP_X, HEADER_HEIGHT, HEADER_HEIGHT_CONTROL, HEADER_NAME_X, HEADER_Y,
+    LAYOUT_BUTTON_CANCEL_X, LAYOUT_BUTTON_SAVE_X, MAX_ROWS, NAME_WIDTH, ROW_HEIGHT,
+    ROW_LABEL_WIDTH,
 };
 use template::{build_template, HEADER_COLOR_ID, HEADER_DESKTOP_ID, HEADER_NAME_ID};
 
 const VIEWPORT_ID: i32 = 10;
 const VIEWPORT_CLASS: &str = "TagDesktopNamesColorsViewport";
 static REGISTER_VIEWPORT: OnceLock<()> = OnceLock::new();
+static ACTIVE_SETTINGS_DIALOG: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DesktopEdit {
     pub guid: String,
     pub name: String,
     pub color: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisplayEdit {
+    pub badge_mode: BadgeMode,
+    pub keep_overlay: bool,
+    pub overlay_position: OverlayPosition,
+    pub language: Language,
+    pub start_with_windows: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SettingsDialogResult {
+    Saved {
+        desktops: Vec<DesktopEdit>,
+        display: DisplayEdit,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -73,8 +102,9 @@ struct EditRow {
 
 struct DialogData {
     rows: Vec<EditRow>,
+    display: DisplayEdit,
     viewport: HWND,
-    result: Option<Vec<DesktopEdit>>,
+    result: Option<SettingsDialogResult>,
     initialization_error: Option<String>,
     scroll_position: i32,
     wheel_remainder: i32,
@@ -85,11 +115,25 @@ struct DialogData {
     strings: &'static crate::i18n::Strings,
 }
 
-pub fn edit_all_desktops(
+pub fn focus_if_open() -> bool {
+    let raw = ACTIVE_SETTINGS_DIALOG.load(Ordering::Acquire);
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw as *mut _);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let _ = SetForegroundWindow(hwnd);
+    }
+    true
+}
+
+pub fn open_settings(
     desktops: &[crate::desktop::model::DesktopInfo],
+    display: DisplayEdit,
     strings: &'static crate::i18n::Strings,
-) -> io::Result<Option<Vec<DesktopEdit>>> {
-    if desktops.is_empty() {
+) -> io::Result<Option<SettingsDialogResult>> {
+    if focus_if_open() {
         return Ok(None);
     }
     if desktops.len() > MAX_ROWS {
@@ -116,6 +160,7 @@ pub fn edit_all_desktops(
     let mut template = build_template(rows.len(), strings);
     let mut data = Box::new(DialogData {
         rows,
+        display,
         viewport: HWND::default(),
         result: None,
         initialization_error: None,
@@ -159,6 +204,7 @@ unsafe extern "system" fn dialog_proc(
     lparam: LPARAM,
 ) -> isize {
     if message == WM_INITDIALOG {
+        ACTIVE_SETTINGS_DIALOG.store(hwnd.0 as isize, Ordering::Release);
         let mut point = POINT::default();
         let _ = GetCursorPos(&mut point);
         let _ = SetWindowPos(
@@ -212,6 +258,12 @@ unsafe extern "system" fn dialog_proc(
         return 1;
     }
     if message == WM_DESTROY {
+        let _ = ACTIVE_SETTINGS_DIALOG.compare_exchange(
+            hwnd.0 as isize,
+            0,
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        );
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut DialogData;
         if !ptr.is_null() && !(*ptr).font.0.is_null() {
             let _ = DeleteObject((*ptr).font);
@@ -244,7 +296,11 @@ unsafe extern "system" fn dialog_proc(
             }
             match collect_edits(hwnd, &mut *ptr) {
                 Ok(edits) => {
-                    (*ptr).result = Some(edits);
+                    let display = collect_display_edit(hwnd);
+                    (*ptr).result = Some(SettingsDialogResult::Saved {
+                        desktops: edits,
+                        display,
+                    });
                     if EndDialog(hwnd, 1).is_err() {
                         (*ptr).result = None;
                         return 0;
@@ -283,6 +339,8 @@ unsafe fn initialize_dialog(hwnd: HWND, data: &mut DialogData) -> io::Result<()>
     apply_app_icon(hwnd);
     data.font = system_message_font(data.dpi)?;
     apply_font(hwnd, data.font);
+    let instance = GetModuleHandleW(None).map_err(to_io)?;
+    create_settings_controls(hwnd, data, instance.into())?;
     create_viewport(hwnd, data)?;
     apply_font_to_children(hwnd, data.font);
     let mut point = POINT::default();
@@ -362,9 +420,9 @@ unsafe fn relayout_dialog(hwnd: HWND, data: &mut DialogData, point: POINT) -> io
     )
     .map_err(to_io)?;
     for (id, x, width) in [
-        (HEADER_DESKTOP_ID, ROW_LABEL_X, ROW_LABEL_WIDTH),
-        (HEADER_NAME_ID, NAME_X, NAME_WIDTH),
-        (HEADER_COLOR_ID, SWATCH_X, COLOR_WIDTH),
+        (HEADER_DESKTOP_ID, HEADER_DESKTOP_X, ROW_LABEL_WIDTH),
+        (HEADER_NAME_ID, HEADER_NAME_X, NAME_WIDTH),
+        (HEADER_COLOR_ID, HEADER_COLOR_X, COLOR_WIDTH),
     ] {
         position_control(
             hwnd,
@@ -376,6 +434,7 @@ unsafe fn relayout_dialog(hwnd: HWND, data: &mut DialogData, point: POINT) -> io
             data.dpi,
         )?;
     }
+    position_settings_controls(hwnd, data)?;
     for (id, x) in [
         (IDOK.0, LAYOUT_BUTTON_SAVE_X),
         (IDCANCEL.0, LAYOUT_BUTTON_CANCEL_X),
@@ -384,7 +443,7 @@ unsafe fn relayout_dialog(hwnd: HWND, data: &mut DialogData, point: POINT) -> io
             hwnd,
             id,
             x,
-            data.layout.height - 38,
+            data.layout.footer_row_y(),
             BUTTON_WIDTH,
             BUTTON_HEIGHT,
             data.dpi,

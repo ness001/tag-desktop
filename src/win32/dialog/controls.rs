@@ -15,29 +15,46 @@ use windows::{
         UI::{
             Controls::{
                 Dialogs::{ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW},
-                SetScrollInfo, DRAWITEMSTRUCT, ODS_FOCUS,
+                SetScrollInfo, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, ODS_FOCUS,
             },
             HiDpi::GetDpiForSystem,
             WindowsAndMessaging::{
                 CreateWindowExW, EnumChildWindows, GetClientRect, GetDlgItem, GetParent,
                 GetScrollInfo, GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowPos,
-                SetWindowTextW, SystemParametersInfoW, ES_AUTOHSCROLL, HMENU, NONCLIENTMETRICSW,
-                SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS,
-                SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOZORDER, WINDOW_STYLE, WM_SETFONT,
-                WS_BORDER, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+                SetWindowTextW, SystemParametersInfoW, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX,
+                BS_GROUPBOX, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL,
+                ES_AUTOHSCROLL, HMENU, HWND_BOTTOM, NONCLIENTMETRICSW, SB_VERT, SCROLLINFO,
+                SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SPI_GETNONCLIENTMETRICS,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINDOW_STYLE, WM_SETFONT,
+                WS_BORDER, WS_CHILD, WS_CLIPSIBLINGS, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
     },
 };
 
+use crate::config::{BadgeMode, Language, OverlayPosition};
+
 use super::{
     layout::{
-        scale, scale_point, scale_size, scroll_position, COLOR_WIDTH, COLOR_X, CONTROL_HEIGHT,
-        NAME_WIDTH, NAME_X, PICKER_WIDTH, PICKER_X, ROW_HEIGHT, ROW_LABEL_WIDTH, ROW_LABEL_X,
-        SWATCH_WIDTH, SWATCH_X,
+        scale, scale_point, scale_size, scroll_position, BUTTON_HEIGHT, COLOR_WIDTH, COLOR_X,
+        COMBO_DROPDOWN_HEIGHT, CONTROL_HEIGHT, DESKTOPS_GROUP_Y, DISPLAY_GROUP_HEIGHT, GROUP_WIDTH,
+        GROUP_X, NAME_WIDTH, NAME_X, PICKER_WIDTH, PICKER_X, ROW_HEIGHT, ROW_LABEL_WIDTH,
+        ROW_LABEL_X, SWATCH_WIDTH, SWATCH_X,
     },
-    DesktopEdit, DialogData, EditRow, RowControls,
+    DesktopEdit, DialogData, DisplayEdit, EditRow, RowControls,
 };
+
+pub(super) const GROUP_DESKTOPS_ID: i32 = 30;
+pub(super) const GROUP_DISPLAY_ID: i32 = 31;
+pub(super) const LABEL_BADGE_MODE_ID: i32 = 32;
+pub(super) const COMBO_BADGE_MODE_ID: i32 = 33;
+pub(super) const LABEL_OVERLAY_POS_ID: i32 = 34;
+pub(super) const COMBO_OVERLAY_POS_ID: i32 = 35;
+pub(super) const LABEL_LANGUAGE_ID: i32 = 36;
+pub(super) const COMBO_LANGUAGE_ID: i32 = 37;
+pub(super) const CHECK_PIN_OVERLAY_ID: i32 = 38;
+pub(super) const CHECK_AUTOSTART_ID: i32 = 39;
+pub(super) const LABEL_VERSION_ID: i32 = 43;
 
 const DEFAULT_COLORREF: u32 = 0x00EB_6325;
 
@@ -166,6 +183,303 @@ pub(super) unsafe fn create_row_controls(
         apply_font(swatch_hwnd, data.font);
     }
     Ok(())
+}
+
+pub(super) unsafe fn create_settings_controls(
+    hwnd: HWND,
+    data: &DialogData,
+    instance: HINSTANCE,
+) -> io::Result<()> {
+    let s = data.strings;
+    let group_style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(BS_GROUPBOX as u32);
+    create_control(
+        hwnd,
+        instance,
+        "BUTTON",
+        s.settings_group_desktops,
+        GROUP_DESKTOPS_ID,
+        group_style,
+    )?;
+    create_control(
+        hwnd,
+        instance,
+        "BUTTON",
+        s.settings_group_display,
+        GROUP_DISPLAY_ID,
+        group_style,
+    )?;
+
+    let label_style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(SS_CENTERIMAGE.0);
+    let combo_style = WS_CHILD
+        | WS_VISIBLE
+        | WS_TABSTOP
+        | WS_VSCROLL
+        | WS_CLIPSIBLINGS
+        | WINDOW_STYLE(CBS_DROPDOWNLIST as u32);
+    let check_style =
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | WINDOW_STYLE(BS_AUTOCHECKBOX as u32);
+
+    create_control(
+        hwnd,
+        instance,
+        "STATIC",
+        s.badge_mode,
+        LABEL_BADGE_MODE_ID,
+        label_style,
+    )?;
+    let badge_combo = create_control(
+        hwnd,
+        instance,
+        "COMBOBOX",
+        "",
+        COMBO_BADGE_MODE_ID,
+        combo_style,
+    )?;
+    populate_combo(
+        badge_combo,
+        &[s.badge_number, s.badge_initial],
+        match data.display.badge_mode {
+            BadgeMode::Index => 0,
+            BadgeMode::Initial => 1,
+        },
+    );
+
+    create_control(
+        hwnd,
+        instance,
+        "STATIC",
+        s.overlay_position,
+        LABEL_OVERLAY_POS_ID,
+        label_style,
+    )?;
+    let pos_combo = create_control(
+        hwnd,
+        instance,
+        "COMBOBOX",
+        "",
+        COMBO_OVERLAY_POS_ID,
+        combo_style,
+    )?;
+    populate_combo(
+        pos_combo,
+        &[
+            s.pos_top_left,
+            s.pos_top_right,
+            s.pos_bottom_left,
+            s.pos_bottom_right,
+            s.pos_center,
+        ],
+        match data.display.overlay_position {
+            OverlayPosition::TopLeft => 0,
+            OverlayPosition::TopRight => 1,
+            OverlayPosition::BottomLeft => 2,
+            OverlayPosition::BottomRight => 3,
+            OverlayPosition::Center => 4,
+        },
+    );
+
+    create_control(
+        hwnd,
+        instance,
+        "STATIC",
+        s.language_menu,
+        LABEL_LANGUAGE_ID,
+        label_style,
+    )?;
+    let lang_combo = create_control(
+        hwnd,
+        instance,
+        "COMBOBOX",
+        "",
+        COMBO_LANGUAGE_ID,
+        combo_style,
+    )?;
+    populate_combo(
+        lang_combo,
+        &[s.lang_auto, s.lang_en, s.lang_zh_cn],
+        match data.display.language {
+            Language::Auto => 0,
+            Language::En => 1,
+            Language::ZhCn => 2,
+        },
+    );
+
+    let pin_check = create_control(
+        hwnd,
+        instance,
+        "BUTTON",
+        s.pin_overlay,
+        CHECK_PIN_OVERLAY_ID,
+        check_style,
+    )?;
+    set_checked(pin_check, data.display.keep_overlay);
+
+    let autostart_check = create_control(
+        hwnd,
+        instance,
+        "BUTTON",
+        s.start_with_windows,
+        CHECK_AUTOSTART_ID,
+        check_style,
+    )?;
+    set_checked(autostart_check, data.display.start_with_windows);
+
+    let version_text = format!("{} v{}", s.app_name, crate::update::current_version());
+    create_control(
+        hwnd,
+        instance,
+        "STATIC",
+        &version_text,
+        LABEL_VERSION_ID,
+        label_style,
+    )?;
+    Ok(())
+}
+
+pub(super) unsafe fn position_settings_controls(hwnd: HWND, data: &DialogData) -> io::Result<()> {
+    let dpi = data.dpi;
+    let layout = data.layout;
+    position_control(
+        hwnd,
+        GROUP_DESKTOPS_ID,
+        GROUP_X,
+        DESKTOPS_GROUP_Y,
+        GROUP_WIDTH,
+        layout.desktops_group_height(),
+        dpi,
+    )?;
+
+    let dy = layout.display_group_y();
+    position_control(
+        hwnd,
+        GROUP_DISPLAY_ID,
+        GROUP_X,
+        dy,
+        GROUP_WIDTH,
+        DISPLAY_GROUP_HEIGHT,
+        dpi,
+    )?;
+    position_control(hwnd, LABEL_BADGE_MODE_ID, 24, dy + 22, 86, 22, dpi)?;
+    position_control(
+        hwnd,
+        COMBO_BADGE_MODE_ID,
+        114,
+        dy + 20,
+        114,
+        COMBO_DROPDOWN_HEIGHT,
+        dpi,
+    )?;
+    position_control(hwnd, LABEL_OVERLAY_POS_ID, 240, dy + 22, 96, 22, dpi)?;
+    position_control(
+        hwnd,
+        COMBO_OVERLAY_POS_ID,
+        340,
+        dy + 20,
+        104,
+        COMBO_DROPDOWN_HEIGHT,
+        dpi,
+    )?;
+
+    position_control(hwnd, LABEL_LANGUAGE_ID, 24, dy + 52, 86, 22, dpi)?;
+    position_control(
+        hwnd,
+        COMBO_LANGUAGE_ID,
+        114,
+        dy + 50,
+        114,
+        COMBO_DROPDOWN_HEIGHT,
+        dpi,
+    )?;
+    position_control(hwnd, CHECK_PIN_OVERLAY_ID, 240, dy + 52, 204, 22, dpi)?;
+    position_control(hwnd, CHECK_AUTOSTART_ID, 24, dy + 82, 204, 22, dpi)?;
+
+    position_control(
+        hwnd,
+        LABEL_VERSION_ID,
+        14,
+        layout.footer_row_y(),
+        250,
+        BUTTON_HEIGHT,
+        dpi,
+    )?;
+
+    // Keep group boxes behind all sibling controls so they never paint over them.
+    for group_id in [GROUP_DESKTOPS_ID, GROUP_DISPLAY_ID] {
+        if let Ok(group) = GetDlgItem(hwnd, group_id) {
+            let _ = SetWindowPos(
+                group,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) unsafe fn collect_display_edit(hwnd: HWND) -> DisplayEdit {
+    let badge_mode = match combo_selection(hwnd, COMBO_BADGE_MODE_ID) {
+        1 => BadgeMode::Initial,
+        _ => BadgeMode::Index,
+    };
+    let overlay_position = match combo_selection(hwnd, COMBO_OVERLAY_POS_ID) {
+        0 => OverlayPosition::TopLeft,
+        1 => OverlayPosition::TopRight,
+        2 => OverlayPosition::BottomLeft,
+        3 => OverlayPosition::BottomRight,
+        _ => OverlayPosition::Center,
+    };
+    let language = match combo_selection(hwnd, COMBO_LANGUAGE_ID) {
+        1 => Language::En,
+        2 => Language::ZhCn,
+        _ => Language::Auto,
+    };
+    DisplayEdit {
+        badge_mode,
+        keep_overlay: is_checked(hwnd, CHECK_PIN_OVERLAY_ID),
+        overlay_position,
+        language,
+        start_with_windows: is_checked(hwnd, CHECK_AUTOSTART_ID),
+    }
+}
+
+unsafe fn populate_combo(combo: HWND, items: &[&str], selected: usize) {
+    for item in items {
+        let wide: Vec<u16> = item.encode_utf16().chain(Some(0)).collect();
+        let _ = SendMessageW(
+            combo,
+            CB_ADDSTRING,
+            WPARAM(0),
+            LPARAM(wide.as_ptr() as isize),
+        );
+    }
+    let _ = SendMessageW(combo, CB_SETCURSEL, WPARAM(selected), LPARAM(0));
+}
+
+unsafe fn combo_selection(hwnd: HWND, id: i32) -> isize {
+    let Ok(control) = GetDlgItem(hwnd, id) else {
+        return -1;
+    };
+    SendMessageW(control, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0
+}
+
+unsafe fn set_checked(checkbox: HWND, checked: bool) {
+    let state = if checked {
+        BST_CHECKED.0 as usize
+    } else {
+        BST_UNCHECKED.0 as usize
+    };
+    let _ = SendMessageW(checkbox, BM_SETCHECK, WPARAM(state), LPARAM(0));
+}
+
+unsafe fn is_checked(hwnd: HWND, id: i32) -> bool {
+    let Ok(control) = GetDlgItem(hwnd, id) else {
+        return false;
+    };
+    SendMessageW(control, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 as u32 == BST_CHECKED.0
 }
 
 unsafe fn create_control(

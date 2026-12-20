@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) mod layout;
 mod updater;
 
 use std::{io, sync::mpsc};
@@ -60,7 +61,9 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
     .map_err(io::Error::other)?;
 
     let mut updater = UpdateCoordinator::default();
-    updater.spawn_check(events_tx.clone(), window.wake_handle(), false);
+    if crate::update::auto_check_enabled() {
+        updater.spawn_check(events_tx.clone(), window.wake_handle(), false);
+    }
 
     let mut pending_registry = false;
     let mut should_exit = false;
@@ -90,9 +93,6 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                     break;
                 }
                 Ok(AppEvent::Action(UiAction::Switch(guid))) => switch_guid = Some(guid),
-                Ok(AppEvent::Action(UiAction::CheckUpdates)) => {
-                    updater.spawn_check(events_tx.clone(), window.wake_handle(), true);
-                }
                 Ok(AppEvent::Update(event)) => {
                     if updater.handle_event(event, &settings, &events_tx, window.wake_handle()) {
                         should_exit = true;
@@ -108,6 +108,9 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                             autostart::set_enabled(settings.start_with_windows)?;
                             registry::sync_desktop_names(&state)?;
                             should_refresh = true;
+                        }
+                        ActionOutcome::CheckUpdates => {
+                            updater.spawn_check(events_tx.clone(), window.wake_handle(), true);
                         }
                     }
                 }
@@ -167,11 +170,6 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
 
 fn tray_settings(settings: &Settings) -> TraySettings {
     TraySettings {
-        overlay: settings.keep_overlay,
-        autostart: settings.start_with_windows,
-        badge_mode: settings.badge_mode,
-        overlay_position: settings.overlay_position,
-        language: settings.language,
         resolved_lang: i18n::resolve_language(settings.language),
     }
 }

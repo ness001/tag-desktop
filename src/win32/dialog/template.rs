@@ -3,8 +3,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::layout::{
-    layout, BUTTON_HEIGHT, BUTTON_WIDTH, COLOR_WIDTH, FOOTER_HEIGHT, HEADER_COLOR_X,
-    LAYOUT_BUTTON_CANCEL_X, LAYOUT_BUTTON_SAVE_X, NAME_WIDTH, NAME_X, ROW_LABEL_WIDTH, ROW_LABEL_X,
+    layout, BUTTON_HEIGHT, BUTTON_WIDTH, COLOR_WIDTH, HEADER_COLOR_X, HEADER_DESKTOP_X,
+    HEADER_NAME_X, LAYOUT_BUTTON_CANCEL_X, LAYOUT_BUTTON_SAVE_X, NAME_WIDTH, ROW_LABEL_WIDTH,
 };
 
 pub(super) const DIALOG_STYLE: u32 =
@@ -33,12 +33,17 @@ pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings
     push_string(&mut out, "MS Shell Dlg");
     for (x, width, id, label) in [
         (
-            ROW_LABEL_X,
+            HEADER_DESKTOP_X,
             ROW_LABEL_WIDTH,
             HEADER_DESKTOP_ID,
             strings.dialog_col_desktop,
         ),
-        (NAME_X, NAME_WIDTH, HEADER_NAME_ID, strings.dialog_col_name),
+        (
+            HEADER_NAME_X,
+            NAME_WIDTH,
+            HEADER_NAME_ID,
+            strings.dialog_col_name,
+        ),
         (
             HEADER_COLOR_X,
             COLOR_WIDTH,
@@ -52,9 +57,9 @@ pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings
                 style: 0x5002_0000,
                 class: 0x0082,
                 x: x as i16,
-                y: 12,
+                y: 28,
                 width: width as i16,
-                height: 12,
+                height: 18,
                 id,
                 title: label,
             },
@@ -66,7 +71,7 @@ pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings
             style: 0x5001_0000,
             class: 0x0080,
             x: LAYOUT_BUTTON_SAVE_X as i16,
-            y: (dimensions.height - FOOTER_HEIGHT + 12) as i16,
+            y: dimensions.footer_row_y() as i16,
             width: BUTTON_WIDTH as i16,
             height: BUTTON_HEIGHT as i16,
             id: IDOK.0,
@@ -79,7 +84,7 @@ pub(super) fn build_template(rows: usize, strings: &'static crate::i18n::Strings
             style: 0x5001_0000,
             class: 0x0080,
             x: LAYOUT_BUTTON_CANCEL_X as i16,
-            y: (dimensions.height - FOOTER_HEIGHT + 12) as i16,
+            y: dimensions.footer_row_y() as i16,
             width: BUTTON_WIDTH as i16,
             height: BUTTON_HEIGHT as i16,
             id: IDCANCEL.0,

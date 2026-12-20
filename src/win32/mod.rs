@@ -5,7 +5,9 @@ pub mod http;
 pub mod overlay;
 pub mod registry;
 pub mod virtual_desktop;
+pub mod virtual_desktop_move;
 pub mod window;
+pub mod window_list;
 
 use std::io;
 use windows::{
@@ -17,8 +19,8 @@ use windows::{
         UI::{
             Controls::{InitCommonControlsEx, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX},
             WindowsAndMessaging::{
-                MessageBoxW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK,
-                MB_YESNO,
+                MessageBoxW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
+                MB_ICONWARNING, MB_OK, MB_YESNO,
             },
         },
     },
@@ -38,6 +40,19 @@ pub fn message_info(title: &str, text: &str) {
             PCWSTR(text.as_ptr()),
             PCWSTR(title.as_ptr()),
             MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+pub fn message_warning(title: &str, text: &str) {
+    let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = MessageBoxW(
+            HWND::default(),
+            PCWSTR(text.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONWARNING,
         );
     }
 }

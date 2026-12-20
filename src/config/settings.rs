@@ -32,9 +32,16 @@ pub enum OverlayPosition {
     TopLeft,
     TopRight,
     BottomLeft,
-    #[default]
     BottomRight,
+    #[default]
     Center,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SavedWindow {
+    pub exe: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_contains: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -42,6 +49,8 @@ pub enum OverlayPosition {
 pub struct DesktopPreference {
     pub name: String,
     pub color: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<SavedWindow>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -60,7 +69,7 @@ impl Default for Settings {
         Self {
             badge_mode: BadgeMode::Index,
             keep_overlay: false,
-            overlay_position: OverlayPosition::BottomRight,
+            overlay_position: OverlayPosition::Center,
             language: Language::Auto,
             start_with_windows: false,
             desktops: BTreeMap::new(),
@@ -117,11 +126,17 @@ impl Settings {
                     format!("desktop {guid} name cannot be empty"),
                 ));
             }
+            let existing_windows = self
+                .desktops
+                .get(guid)
+                .map(|pref| pref.windows.clone())
+                .unwrap_or_default();
             validated.push((
                 guid.clone(),
                 DesktopPreference {
                     name: name.to_owned(),
                     color: normalize_color(color)?,
+                    windows: existing_windows,
                 },
             ));
         }
@@ -129,6 +144,12 @@ impl Settings {
             self.desktops.insert(guid, preference);
         }
         Ok(())
+    }
+
+    pub fn set_desktop_windows(&mut self, layouts: &BTreeMap<String, Vec<SavedWindow>>) {
+        for (guid, pref) in &mut self.desktops {
+            pref.windows = layouts.get(guid).cloned().unwrap_or_default();
+        }
     }
 }
 
@@ -218,7 +239,7 @@ fn decode_settings(text: &str, autostart_default: bool) -> io::Result<(Settings,
             "bottom-right",
             "center",
         ],
-        "bottom-right",
+        "center",
         &mut migrated,
     );
     sanitize_enum(
@@ -290,6 +311,40 @@ fn sanitize_desktops(table: &mut toml::map::Map<String, toml::Value>, migrated: 
                 *migrated = true;
             }
         }
+        sanitize_windows(preference, migrated);
+        true
+    });
+}
+
+fn sanitize_windows(preference: &mut toml::map::Map<String, toml::Value>, migrated: &mut bool) {
+    let Some(value) = preference.get_mut("windows") else {
+        return;
+    };
+    let Some(windows) = value.as_array_mut() else {
+        preference.remove("windows");
+        *migrated = true;
+        return;
+    };
+    windows.retain_mut(|entry| {
+        let Some(table) = entry.as_table_mut() else {
+            *migrated = true;
+            return false;
+        };
+        let valid_exe = table
+            .get("exe")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty());
+        if !valid_exe {
+            *migrated = true;
+            return false;
+        }
+        if table
+            .get("title_contains")
+            .is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            table.remove("title_contains");
+            *migrated = true;
+        }
         true
     });
 }
@@ -339,8 +394,10 @@ fn stable_hash(s: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_settings, normalize_color, BadgeMode, DesktopPreference, Settings};
-    use std::collections::BTreeSet;
+    use super::{
+        decode_settings, normalize_color, BadgeMode, DesktopPreference, SavedWindow, Settings,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn normalizes_color() {
@@ -389,6 +446,7 @@ mod tests {
             DesktopPreference {
                 name: "From config".into(),
                 color: "#123456".into(),
+                windows: Vec::new(),
             },
         );
         assert_eq!(
@@ -456,6 +514,7 @@ start_with_windows = false"##,
             DesktopPreference {
                 name: "Before A".into(),
                 color: "#010203".into(),
+                windows: Vec::new(),
             },
         );
         settings.desktops.insert(
@@ -463,6 +522,7 @@ start_with_windows = false"##,
             DesktopPreference {
                 name: "Before B".into(),
                 color: "#040506".into(),
+                windows: Vec::new(),
             },
         );
         let before = settings.clone();
@@ -536,5 +596,109 @@ start_with_windows = false"##,
         let (round_trip, _) = decode_settings(&text, false).unwrap();
         assert_eq!(round_trip.badge_mode, BadgeMode::Initial);
         assert_eq!(round_trip.overlay_position, super::OverlayPosition::Center);
+    }
+
+    #[test]
+    fn set_desktops_preserves_saved_windows() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[("{A}".into(), "Work".into(), "#112233".into())])
+            .unwrap();
+        let saved = vec![
+            SavedWindow {
+                exe: "code.exe".into(),
+                title_contains: Some("tag-desktop".into()),
+            },
+            SavedWindow {
+                exe: "WindowsTerminal.exe".into(),
+                title_contains: None,
+            },
+        ];
+        settings.set_desktop_windows(&BTreeMap::from([("{A}".into(), saved.clone())]));
+
+        settings
+            .set_desktops(&[("{A}".into(), "Focus".into(), "#445566".into())])
+            .unwrap();
+        assert_eq!(settings.desktops["{A}"].name, "Focus");
+        assert_eq!(settings.desktops["{A}"].color, "#445566");
+        assert_eq!(settings.desktops["{A}"].windows, saved);
+    }
+
+    #[test]
+    fn saved_windows_serialize_and_omit_empty_fields() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[("{A}".into(), "Work".into(), "#112233".into())])
+            .unwrap();
+        let empty_text = toml::to_string_pretty(&settings).unwrap();
+        assert!(!empty_text.contains(".windows]]"));
+        assert!(!empty_text.contains("\nwindows ="));
+
+        settings.set_desktop_windows(&BTreeMap::from([(
+            "{A}".into(),
+            vec![
+                SavedWindow {
+                    exe: "code.exe".into(),
+                    title_contains: Some("tag-desktop".into()),
+                },
+                SavedWindow {
+                    exe: "notepad.exe".into(),
+                    title_contains: None,
+                },
+            ],
+        )]));
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("[[desktops.\"{A}\".windows]]"));
+        assert!(text.contains("exe = \"code.exe\""));
+        assert!(text.contains("title_contains = \"tag-desktop\""));
+        assert!(text.contains("exe = \"notepad.exe\""));
+        let (round_trip, migrated) = decode_settings(&text, false).unwrap();
+        assert!(!migrated);
+        assert_eq!(
+            round_trip.desktops["{A}"].windows,
+            settings.desktops["{A}"].windows
+        );
+    }
+
+    #[test]
+    fn sanitize_desktops_drops_malformed_windows_only() {
+        let raw = r##"
+start_with_windows = false
+
+[desktops."{A}"]
+name = "Work"
+color = "#112233"
+
+[[desktops."{A}".windows]]
+exe = "code.exe"
+title_contains = "project"
+
+[[desktops."{A}".windows]]
+exe = ""
+
+[[desktops."{A}".windows]]
+exe = "chrome.exe"
+title_contains = 123
+
+[[desktops."{A}".windows]]
+title_contains = "missing exe"
+"##;
+        let (settings, migrated) = decode_settings(raw, false).unwrap();
+        assert!(migrated);
+        assert_eq!(settings.desktops["{A}"].name, "Work");
+        assert_eq!(settings.desktops["{A}"].color, "#112233");
+        assert_eq!(
+            settings.desktops["{A}"].windows,
+            vec![
+                SavedWindow {
+                    exe: "code.exe".into(),
+                    title_contains: Some("project".into()),
+                },
+                SavedWindow {
+                    exe: "chrome.exe".into(),
+                    title_contains: None,
+                },
+            ]
+        );
     }
 }

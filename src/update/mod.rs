@@ -20,6 +20,10 @@ pub fn current_version() -> &'static str {
     env!("APP_VERSION")
 }
 
+pub fn auto_check_enabled() -> bool {
+    env!("AUTO_UPDATE_CHECK") == "1"
+}
+
 pub fn check_latest_release() -> io::Result<Option<ReleaseInfo>> {
     let body =
         crate::win32::http::get_bytes(RELEASES_API_URL, Some("application/vnd.github+json"))?;

@@ -13,6 +13,9 @@ fn main() {
             println!("cargo:rerun-if-changed={git_path}");
         }
     }
+    let is_release_build = env::var("TAG_DESKTOP_VERSION")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty());
     let raw_version = env::var("TAG_DESKTOP_VERSION")
         .ok()
         .map(|value| value.trim().trim_start_matches('v').to_owned())
@@ -20,6 +23,10 @@ fn main() {
         .or_else(latest_git_tag_version)
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     println!("cargo:rustc-env=APP_VERSION={raw_version}");
+    println!(
+        "cargo:rustc-env=AUTO_UPDATE_CHECK={}",
+        if is_release_build { "1" } else { "0" }
+    );
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

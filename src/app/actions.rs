@@ -5,7 +5,11 @@ use crate::{
     desktop::{model::DesktopState, registry},
     i18n,
     ui::tray::UiAction,
-    win32::{autostart, dialog::DesktopEdit},
+    win32::{
+        autostart,
+        dialog::{DesktopEdit, DisplayEdit, SettingsDialogResult},
+        virtual_desktop_move, window_list,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,6 +17,7 @@ pub(super) enum ActionOutcome {
     NoChange,
     Refresh,
     Persist,
+    CheckUpdates,
 }
 
 pub(super) fn apply_action(
@@ -23,80 +28,124 @@ pub(super) fn apply_action(
 ) -> io::Result<ActionOutcome> {
     let mut changed = false;
     match action {
-        UiAction::Rename => {
+        UiAction::OpenSettings => {
             let snapshot = topology_snapshot(state);
             let strings = i18n::strings(i18n::resolve_language(settings.language));
-            if let Some(edits) = crate::win32::dialog::edit_all_desktops(&state.desktops, strings)?
-            {
-                let mut refreshed_settings = settings.clone();
-                let mut current = registry::read_state(&mut refreshed_settings)?;
-                match apply_editor_edits(
-                    &mut refreshed_settings,
-                    Some(&edits),
-                    &snapshot,
-                    &topology_snapshot(&current),
-                )? {
-                    EditorApply::Canceled => {}
-                    EditorApply::StaleTopology => {
-                        let settings_changed = *settings != refreshed_settings;
-                        registry::sync_desktop_names(&current)?;
-                        *settings = refreshed_settings;
-                        *state = current;
-                        if settings_changed {
-                            store.save(settings)?;
+            let display = DisplayEdit {
+                badge_mode: settings.badge_mode,
+                keep_overlay: settings.keep_overlay,
+                overlay_position: settings.overlay_position,
+                language: settings.language,
+                start_with_windows: settings.start_with_windows,
+            };
+            match crate::win32::dialog::open_settings(&state.desktops, display, strings)? {
+                None => {}
+                Some(SettingsDialogResult::Saved { desktops, display }) => {
+                    let mut refreshed_settings = settings.clone();
+                    let mut current = registry::read_state(&mut refreshed_settings)?;
+                    refreshed_settings.badge_mode = display.badge_mode;
+                    refreshed_settings.keep_overlay = display.keep_overlay;
+                    refreshed_settings.overlay_position = display.overlay_position;
+                    refreshed_settings.language = display.language;
+                    refreshed_settings.start_with_windows = display.start_with_windows;
+                    match apply_editor_edits(
+                        &mut refreshed_settings,
+                        Some(&desktops),
+                        &snapshot,
+                        &topology_snapshot(&current),
+                    )? {
+                        EditorApply::Canceled => {}
+                        EditorApply::StaleTopology => {
+                            let settings_changed = *settings != refreshed_settings;
+                            registry::sync_desktop_names(&current)?;
+                            *settings = refreshed_settings;
+                            *state = current;
+                            if settings_changed {
+                                return Ok(ActionOutcome::Persist);
+                            }
+                            return Ok(ActionOutcome::Refresh);
                         }
-                        return Ok(ActionOutcome::Refresh);
-                    }
-                    EditorApply::Applied => {
-                        for desktop in &mut current.desktops {
-                            let preference = refreshed_settings
-                                .desktops
-                                .get(&desktop.guid)
-                                .expect("validated edits cover every desktop");
-                            desktop.name = preference.name.clone();
-                            desktop.color = preference.color.clone();
+                        EditorApply::Applied => {
+                            for desktop in &mut current.desktops {
+                                let preference = refreshed_settings
+                                    .desktops
+                                    .get(&desktop.guid)
+                                    .expect("validated edits cover every desktop");
+                                desktop.name = preference.name.clone();
+                                desktop.color = preference.color.clone();
+                            }
+                            *settings = refreshed_settings;
+                            *state = current;
+                            changed = true;
                         }
-                        *settings = refreshed_settings;
-                        *state = current;
-                        changed = true;
                     }
                 }
             }
         }
-        UiAction::ToggleOverlay => {
-            settings.keep_overlay = !settings.keep_overlay;
-            changed = true;
+        UiAction::CheckUpdates => {
+            return Ok(ActionOutcome::CheckUpdates);
         }
-        UiAction::ToggleAutostart => {
-            settings.start_with_windows = !settings.start_with_windows;
-            changed = true;
-        }
-        UiAction::SetBadgeMode(mode) if settings.badge_mode != mode => {
-            settings.badge_mode = mode;
-            changed = true;
-        }
-        UiAction::SetBadgeMode(_) => {}
-        UiAction::SetOverlayPosition(position) if settings.overlay_position != position => {
-            settings.overlay_position = position;
-            changed = true;
-        }
-        UiAction::SetOverlayPosition(_) => {}
-        UiAction::SetLanguage(language) if settings.language != language => {
-            settings.language = language;
-            changed = true;
-        }
-        UiAction::SetLanguage(_) => {}
         UiAction::OpenConfig => {
             let _ = std::process::Command::new("notepad.exe")
                 .arg(store.path())
                 .spawn();
         }
-        UiAction::Reload => {
+        UiAction::ReloadConfig => {
             *settings = store.load_with_autostart_default(autostart::enabled()?)?;
             *state = registry::read_state(settings)?;
             changed = true;
         }
-        UiAction::Switch(_) | UiAction::CheckUpdates | UiAction::Exit => {}
+        UiAction::SaveLayout => {
+            let strings = i18n::strings(i18n::resolve_language(settings.language));
+            match window_list::list_open_windows() {
+                Ok(windows) => {
+                    let active_guids: Vec<String> =
+                        state.desktops.iter().map(|d| d.guid.clone()).collect();
+                    let snapshot = super::layout::build_snapshot(&windows, &active_guids);
+                    settings.set_desktop_windows(&snapshot);
+                    changed = true;
+                }
+                Err(error) => {
+                    crate::win32::message_warning(
+                        strings.layout_title,
+                        &format!("{} {error}", strings.layout_move_failed),
+                    );
+                }
+            }
+        }
+        UiAction::RestoreLayout => {
+            let strings = i18n::strings(i18n::resolve_language(settings.language));
+            match window_list::list_open_windows() {
+                Ok(windows) => {
+                    let active_guids: Vec<String> =
+                        state.desktops.iter().map(|d| d.guid.clone()).collect();
+                    let moves = super::layout::plan_restore(settings, &windows, &active_guids);
+                    let mut failed = 0usize;
+                    let mut last_error = String::new();
+                    for (window_id, target_guid) in moves {
+                        if let Err(error) =
+                            virtual_desktop_move::move_window_to_guid(window_id, &target_guid)
+                        {
+                            failed += 1;
+                            last_error = error.to_string();
+                        }
+                    }
+                    if failed > 0 {
+                        crate::win32::message_warning(
+                            strings.layout_title,
+                            &format!("{} ({failed}) {last_error}", strings.layout_move_failed),
+                        );
+                    }
+                }
+                Err(error) => {
+                    crate::win32::message_warning(
+                        strings.layout_title,
+                        &format!("{} {error}", strings.layout_move_failed),
+                    );
+                }
+            }
+        }
+        UiAction::Switch(_) | UiAction::Exit => {}
     }
     Ok(if changed {
         ActionOutcome::Persist

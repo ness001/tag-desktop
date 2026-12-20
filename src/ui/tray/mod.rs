@@ -24,7 +24,6 @@ use windows::{
 };
 
 use crate::{
-    config::{BadgeMode, Language, OverlayPosition},
     desktop::{model::DesktopState, watcher::AppEvent},
     i18n::ResolvedLang,
     win32::window::WakeHandle,
@@ -39,37 +38,24 @@ const TRAY_ID: u32 = 1;
 const WM_TRAY_CALLBACK: u32 = WM_USER + 1;
 
 pub struct TraySettings {
-    pub overlay: bool,
-    pub autostart: bool,
-    pub badge_mode: BadgeMode,
-    pub overlay_position: OverlayPosition,
-    pub language: Language,
     pub resolved_lang: ResolvedLang,
 }
 
 #[derive(Clone, Debug)]
 pub enum UiAction {
-    Rename,
-    Switch(String),
-    ToggleOverlay,
-    ToggleAutostart,
-    SetBadgeMode(BadgeMode),
-    SetOverlayPosition(OverlayPosition),
-    SetLanguage(Language),
+    OpenSettings,
     CheckUpdates,
     OpenConfig,
-    Reload,
+    ReloadConfig,
+    SaveLayout,
+    RestoreLayout,
+    Switch(String),
     Exit,
 }
 
 pub(super) struct TrayState {
     icon: HICON,
     pub(super) state: DesktopState,
-    pub(super) overlay: bool,
-    pub(super) autostart: bool,
-    pub(super) badge_mode: BadgeMode,
-    pub(super) overlay_position: OverlayPosition,
-    pub(super) language: Language,
     pub(super) resolved_lang: ResolvedLang,
     tx: mpsc::Sender<AppEvent>,
     wake: WakeHandle,
@@ -101,11 +87,6 @@ impl Tray {
         let state_data = Box::new(TrayState {
             icon,
             state: state.clone(),
-            overlay: settings.overlay,
-            autostart: settings.autostart,
-            badge_mode: settings.badge_mode,
-            overlay_position: settings.overlay_position,
-            language: settings.language,
             resolved_lang,
             tx,
             wake,
@@ -131,7 +112,7 @@ impl Tray {
                 WM_TRAY_CALLBACK => {
                     match lp.0 as u32 {
                         WM_RBUTTONUP => show_context_menu(hwnd, state),
-                        WM_LBUTTONDBLCLK => route(state, UiAction::Rename),
+                        WM_LBUTTONDBLCLK => route(state, UiAction::RestoreLayout),
                         _ => {}
                     }
                     LRESULT(0)
@@ -227,11 +208,6 @@ impl Tray {
             let _ = DestroyIcon(old);
         }
         state_data.state = state.clone();
-        state_data.overlay = settings.overlay;
-        state_data.autostart = settings.autostart;
-        state_data.badge_mode = settings.badge_mode;
-        state_data.overlay_position = settings.overlay_position;
-        state_data.language = settings.language;
         state_data.resolved_lang = settings.resolved_lang;
         Ok(())
     }

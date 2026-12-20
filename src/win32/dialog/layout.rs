@@ -6,31 +6,61 @@ pub(super) const ROW_ID_BASE: usize = 1_000;
 pub(super) const ROW_ID_STRIDE: usize = 5;
 pub(super) const MAX_ROWS: usize =
     (u16::MAX as usize - (ROW_ID_BASE + ROW_ID_STRIDE - 1)) / ROW_ID_STRIDE + 1;
+
 pub(super) const ROW_HEIGHT: i32 = 32;
 pub(super) const WHEEL_DELTA: i32 = 120;
-pub(super) const LAYOUT_WIDTH: i32 = 460;
-pub(super) const HEADER_HEIGHT: i32 = 42;
-pub(super) const FOOTER_HEIGHT: i32 = 52;
-pub(super) const ROW_LABEL_X: i32 = 20;
-pub(super) const ROW_LABEL_WIDTH: i32 = 72;
-pub(super) const NAME_X: i32 = 100;
-pub(super) const NAME_WIDTH: i32 = 160;
-pub(super) const SWATCH_X: i32 = 270;
+pub(super) const LAYOUT_WIDTH: i32 = 468;
+
+pub(super) const GROUP_X: i32 = 12;
+pub(super) const GROUP_WIDTH: i32 = 444;
+pub(super) const DESKTOPS_GROUP_Y: i32 = 10;
+
+pub(super) const HEADER_Y: i32 = 28;
+pub(super) const HEADER_HEIGHT_CONTROL: i32 = 18;
+pub(super) const ROW_Y: i32 = 48;
+pub(super) const HEADER_HEIGHT: i32 = ROW_Y;
+
+pub(super) const VIEWPORT_X: i32 = 14;
+pub(super) const VIEWPORT_WIDTH: i32 = 440;
+
+// Row control X coordinates relative to viewport.
+pub(super) const ROW_LABEL_X: i32 = 10;
+pub(super) const ROW_LABEL_WIDTH: i32 = 68;
+pub(super) const NAME_X: i32 = 84;
+pub(super) const NAME_WIDTH: i32 = 156;
+pub(super) const SWATCH_X: i32 = 248;
 pub(super) const SWATCH_WIDTH: i32 = 24;
-pub(super) const COLOR_X: i32 = 300;
-pub(super) const COLOR_WIDTH: i32 = 76;
-pub(super) const PICKER_X: i32 = 384;
-pub(super) const PICKER_WIDTH: i32 = 56;
-pub(super) const HEADER_Y: i32 = 16;
-pub(super) const HEADER_HEIGHT_CONTROL: i32 = 20;
-pub(super) const ROW_Y: i32 = 42;
+pub(super) const COLOR_X: i32 = 278;
+pub(super) const COLOR_WIDTH: i32 = 74;
+pub(super) const PICKER_X: i32 = 358;
+pub(super) const PICKER_WIDTH: i32 = 58;
+
+// Column header X coordinates relative to dialog.
+pub(super) const HEADER_DESKTOP_X: i32 = VIEWPORT_X + ROW_LABEL_X;
+pub(super) const HEADER_NAME_X: i32 = VIEWPORT_X + NAME_X;
+pub(super) const HEADER_COLOR_X: i32 = VIEWPORT_X + SWATCH_X;
+
 pub(super) const CONTROL_HEIGHT: i32 = 24;
+pub(super) const COMBO_DROPDOWN_HEIGHT: i32 = 150;
 pub(super) const MAX_DIALOG_HEIGHT: i32 = 760;
-pub(super) const HEADER_COLOR_X: i32 = SWATCH_X;
-pub(super) const LAYOUT_BUTTON_SAVE_X: i32 = 272;
-pub(super) const LAYOUT_BUTTON_CANCEL_X: i32 = 360;
+
+// Below viewport: 10px group bottom + 10px gap + 112px Display group + 10px gap
+// + 26px footer + 12px bottom margin = 180px.
+pub(super) const DESKTOPS_GROUP_BOTTOM_PAD: i32 = 10;
+pub(super) const SECTION_GAP: i32 = 10;
+pub(super) const DISPLAY_GROUP_HEIGHT: i32 = 112;
 pub(super) const BUTTON_WIDTH: i32 = 80;
 pub(super) const BUTTON_HEIGHT: i32 = 26;
+pub(super) const FOOTER_BOTTOM_PAD: i32 = 12;
+pub(super) const FOOTER_HEIGHT: i32 = DESKTOPS_GROUP_BOTTOM_PAD
+    + SECTION_GAP
+    + DISPLAY_GROUP_HEIGHT
+    + SECTION_GAP
+    + BUTTON_HEIGHT
+    + FOOTER_BOTTOM_PAD;
+
+pub(super) const LAYOUT_BUTTON_SAVE_X: i32 = 288;
+pub(super) const LAYOUT_BUTTON_CANCEL_X: i32 = 376;
 
 #[derive(Clone, Copy)]
 pub(super) struct RowIds {
@@ -48,6 +78,20 @@ pub(super) struct Layout {
     pub(super) viewport_height: i32,
     #[allow(dead_code)]
     pub(super) max_scroll: i32,
+}
+
+impl Layout {
+    pub(super) fn desktops_group_height(self) -> i32 {
+        (ROW_Y - DESKTOPS_GROUP_Y) + self.viewport_height + DESKTOPS_GROUP_BOTTOM_PAD
+    }
+
+    pub(super) fn display_group_y(self) -> i32 {
+        ROW_Y + self.viewport_height + DESKTOPS_GROUP_BOTTOM_PAD + SECTION_GAP
+    }
+
+    pub(super) fn footer_row_y(self) -> i32 {
+        self.display_group_y() + DISPLAY_GROUP_HEIGHT + SECTION_GAP
+    }
 }
 
 pub(super) fn row_ids(row: usize) -> io::Result<RowIds> {
@@ -81,7 +125,7 @@ pub(super) fn layout(rows: usize) -> Layout {
 
 pub(super) fn layout_with_limit(rows: usize, limit: i32) -> Layout {
     let row_height = (rows.min(MAX_ROWS) as i32).saturating_mul(ROW_HEIGHT);
-    let natural = HEADER_HEIGHT + row_height + FOOTER_HEIGHT;
+    let natural = HEADER_HEIGHT + row_height.max(ROW_HEIGHT) + FOOTER_HEIGHT;
     let height = natural.min(limit.max(HEADER_HEIGHT + ROW_HEIGHT + FOOTER_HEIGHT));
     let viewport_height = (height - HEADER_HEIGHT - FOOTER_HEIGHT).max(0);
     Layout {
@@ -119,8 +163,8 @@ fn dialog_dimensions(rows: usize, dpi: u32) -> (i32, i32) {
 }
 
 pub(super) fn viewport_rect(dimensions: Layout, dpi: u32) -> RECT {
-    let (left, top) = scale_point(0, ROW_Y, dpi);
-    let (width, height) = scale_size(dimensions.width, dimensions.viewport_height, dpi);
+    let (left, top) = scale_point(VIEWPORT_X, ROW_Y, dpi);
+    let (width, height) = scale_size(VIEWPORT_WIDTH, dimensions.viewport_height, dpi);
     RECT {
         left,
         top,
@@ -145,9 +189,9 @@ mod tests {
     use super::super::template::DIALOG_STYLE;
     use super::{
         dialog_dimensions, layout, row_ids, scale, scale_signed, scroll_position, unscale,
-        viewport_rect, wheel_scroll, BUTTON_HEIGHT, BUTTON_WIDTH, COLOR_X, CONTROL_HEIGHT,
-        FOOTER_HEIGHT, HEADER_HEIGHT, LAYOUT_BUTTON_CANCEL_X, LAYOUT_BUTTON_SAVE_X, MAX_ROWS,
-        NAME_X, PICKER_X, ROW_HEIGHT, ROW_ID_BASE, ROW_ID_STRIDE, ROW_LABEL_X, SWATCH_X,
+        viewport_rect, wheel_scroll, BUTTON_HEIGHT, BUTTON_WIDTH, CONTROL_HEIGHT, FOOTER_HEIGHT,
+        HEADER_HEIGHT, LAYOUT_BUTTON_CANCEL_X, LAYOUT_BUTTON_SAVE_X, MAX_ROWS, ROW_HEIGHT,
+        ROW_ID_BASE, ROW_ID_STRIDE, VIEWPORT_X,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         IDCANCEL, IDOK, WS_CAPTION, WS_POPUP, WS_SYSMENU,
@@ -210,25 +254,29 @@ mod tests {
         assert_eq!(DIALOG_STYLE & WS_POPUP.0, 0);
         assert_eq!(DIALOG_STYLE & WS_CAPTION.0, WS_CAPTION.0);
         assert_eq!(DIALOG_STYLE & WS_SYSMENU.0, WS_SYSMENU.0);
-        assert_eq!(
-            [ROW_LABEL_X, NAME_X, SWATCH_X, COLOR_X, PICKER_X],
-            [20, 100, 270, 300, 384]
-        );
         let geometry = layout(3);
-        assert_eq!(geometry.height, 42 + 3 * 32 + 52);
-        assert_eq!(geometry.viewport_height, 3 * 32);
-        assert_eq!(geometry.height - 38 + BUTTON_HEIGHT, geometry.height - 12);
+        assert_eq!(
+            geometry.height,
+            HEADER_HEIGHT + 3 * ROW_HEIGHT + FOOTER_HEIGHT
+        );
+        assert_eq!(geometry.viewport_height, 3 * ROW_HEIGHT);
+        assert_eq!(
+            geometry.footer_row_y() + BUTTON_HEIGHT,
+            geometry.height - 12
+        );
         assert_eq!(
             LAYOUT_BUTTON_SAVE_X + BUTTON_WIDTH + 8,
             LAYOUT_BUTTON_CANCEL_X
         );
         assert!(LAYOUT_BUTTON_CANCEL_X + BUTTON_WIDTH <= geometry.width);
-        assert_eq!((HEADER_HEIGHT, FOOTER_HEIGHT, CONTROL_HEIGHT), (42, 52, 24));
         for dpi in [96, 144, 192] {
             let viewport = viewport_rect(geometry, dpi);
-            assert_eq!(viewport.left, 0);
-            assert_eq!(viewport.top, scale(42, dpi));
-            assert_eq!(viewport.bottom, scale(42, dpi) + scale(96, dpi));
+            assert_eq!(viewport.left, scale(VIEWPORT_X, dpi));
+            assert_eq!(viewport.top, scale(HEADER_HEIGHT, dpi));
+            assert_eq!(
+                viewport.bottom,
+                scale(HEADER_HEIGHT, dpi) + scale(3 * ROW_HEIGHT, dpi)
+            );
             assert_eq!(scale(CONTROL_HEIGHT, dpi), (24 * dpi / 96) as i32);
         }
     }

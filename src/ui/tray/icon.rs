@@ -10,7 +10,6 @@ use crate::{
     desktop::model::DesktopState,
     i18n::{self, ResolvedLang},
     ui::icon_render,
-    update,
 };
 
 pub(super) fn create_badge_icon(color: &str, label: &str) -> Result<HICON, String> {
@@ -49,13 +48,50 @@ pub(super) fn tooltip(state: &DesktopState, lang: ResolvedLang) -> String {
         .active()
         .map(|desktop| {
             format!(
-                "{} v{} — {} ({}/{})",
-                s.app_name,
-                update::current_version(),
+                "{} ({}/{})\n{}",
                 desktop.name,
                 desktop.index + 1,
-                state.desktops.len()
+                state.desktops.len(),
+                s.tooltip_restore_hint
             )
         })
         .unwrap_or_else(|| s.tooltip_unavailable.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tooltip;
+    use crate::{
+        desktop::model::{DesktopInfo, DesktopState},
+        i18n::ResolvedLang,
+    };
+
+    #[test]
+    fn tooltip_uses_two_lines_without_version() {
+        let state = DesktopState {
+            desktops: vec![
+                DesktopInfo {
+                    guid: "{1}".into(),
+                    index: 0,
+                    name: "local".into(),
+                    color: "#2563EB".into(),
+                },
+                DesktopInfo {
+                    guid: "{2}".into(),
+                    index: 1,
+                    name: "work".into(),
+                    color: "#059669".into(),
+                },
+            ],
+            active_index: Some(0),
+        };
+        assert_eq!(
+            tooltip(&state, ResolvedLang::En),
+            "local (1/2)\nDouble-click to restore layout"
+        );
+        assert_eq!(
+            tooltip(&state, ResolvedLang::ZhCn),
+            "local (1/2)\n双击恢复布局"
+        );
+    }
 }
