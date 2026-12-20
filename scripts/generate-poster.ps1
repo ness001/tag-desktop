@@ -179,8 +179,8 @@ function Render-Poster([hashtable]$copy, [string]$outputPath) {
     Draw-RoundedRect $g $framePen $frameX $frameY $frameW $frameH 20
     $framePen.Dispose()
 
-    # 3a. "Tag Desktop - Names & Colors" dialog mockup
-    $dlgX = $frameX + 36; $dlgY = $frameY + 42; $dlgW = 470; $dlgH = 304
+    # 3a. "Tag Desktop - Settings" dialog mockup
+    $dlgX = $frameX + 36; $dlgY = $frameY + 42; $dlgW = 470; $dlgH = 426
     $dlgShadow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(100, 0, 0, 0))
     Fill-RoundedRect $g $dlgShadow ($dlgX + 6) ($dlgY + 10) $dlgW $dlgH 12
     $dlgShadow.Dispose()
@@ -238,6 +238,52 @@ function Render-Poster([hashtable]$copy, [string]$outputPath) {
         $ry += 38
     }
 
+    # Display group box inside Settings mockup
+    $grpY = $dlgY + 236; $grpH = 126
+    $grpPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 203, 213, 225), 1)
+    Draw-RoundedRect $g $grpPen ($dlgX + 14) $grpY ($dlgW - 28) $grpH 6
+    $grpBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 243, 244, 246))
+    $grpFont = New-Object System.Drawing.Font($fontFamily, 12, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $grpLblSize = $g.MeasureString($copy.DisplayGroup, $grpFont)
+    $g.FillRectangle($grpBg, $dlgX + 24, $grpY - 8, [Math]::Ceiling($grpLblSize.Width) + 6, 16)
+    $g.DrawString($copy.DisplayGroup, $grpFont, $darkText, $dlgX + 27, $grpY - 8)
+    $grpFont.Dispose(); $grpBg.Dispose()
+
+    $dispFont = New-Object System.Drawing.Font($fontFamily, 12, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+    $comboBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $comboPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 180, 190, 204), 1)
+    # Row 1: Badge Mode & Overlay Position
+    $g.DrawString($copy.LblBadgeMode, $dispFont, $darkText, $dlgX + 26, $grpY + 24)
+    $g.FillRectangle($comboBg, $dlgX + 108, $grpY + 20, 114, 24)
+    $g.DrawRectangle($comboPen, $dlgX + 108, $grpY + 20, 114, 24)
+    $g.DrawString($copy.ValBadgeMode, $dispFont, $darkText, $dlgX + 114, $grpY + 24)
+    $g.DrawString("v", $dispFont, $mutedBrush, $dlgX + 206, $grpY + 24)
+
+    $g.DrawString($copy.LblOverlayPos, $dispFont, $darkText, $dlgX + 236, $grpY + 24)
+    $g.FillRectangle($comboBg, $dlgX + 336, $grpY + 20, 104, 24)
+    $g.DrawRectangle($comboPen, $dlgX + 336, $grpY + 20, 104, 24)
+    $g.DrawString($copy.ValOverlayPos, $dispFont, $darkText, $dlgX + 342, $grpY + 24)
+    $g.DrawString("v", $dispFont, $mutedBrush, $dlgX + 424, $grpY + 24)
+
+    # Row 2: Language & Pin Overlay
+    $g.DrawString($copy.LblLang, $dispFont, $darkText, $dlgX + 26, $grpY + 56)
+    $g.FillRectangle($comboBg, $dlgX + 108, $grpY + 52, 114, 24)
+    $g.DrawRectangle($comboPen, $dlgX + 108, $grpY + 52, 114, 24)
+    $g.DrawString($copy.ValLang, $dispFont, $darkText, $dlgX + 114, $grpY + 56)
+    $g.DrawString("v", $dispFont, $mutedBrush, $dlgX + 206, $grpY + 56)
+
+    $chkBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 37, 99, 235))
+    $g.FillRectangle($chkBg, $dlgX + 236, $grpY + 56, 14, 14)
+    $g.DrawString([string][char]0x2713, $dispFont, $whiteBrush, $dlgX + 237, $grpY + 54)
+    $g.DrawString($copy.LblPinOverlay, $dispFont, $darkText, $dlgX + 256, $grpY + 55)
+
+    # Row 3: Start with Windows
+    $g.FillRectangle($chkBg, $dlgX + 26, $grpY + 88, 14, 14)
+    $g.DrawString([string][char]0x2713, $dispFont, $whiteBrush, $dlgX + 27, $grpY + 86)
+    $g.DrawString($copy.LblAutostart, $dispFont, $darkText, $dlgX + 46, $grpY + 87)
+
+    $chkBg.Dispose(); $comboBg.Dispose(); $comboPen.Dispose(); $grpPen.Dispose(); $dispFont.Dispose()
+
     $sfAction = New-Object System.Drawing.StringFormat
     $sfAction.Alignment = [System.Drawing.StringAlignment]::Center
     $sfAction.LineAlignment = [System.Drawing.StringAlignment]::Center
@@ -255,7 +301,7 @@ function Render-Poster([hashtable]$copy, [string]$outputPath) {
     $dlgPen.Dispose(); $dlgTitleFont.Dispose(); $darkText.Dispose()
 
     # 3b. Tray Context Menu mockup
-    $menuX = $frameX + 544; $menuY = $frameY + 216; $menuW = 264; $menuH = 382
+    $menuX = $frameX + 544; $menuY = $frameY + 258; $menuW = 264; $menuH = 342
     $menuShadow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(110, 0, 0, 0))
     Fill-RoundedRect $g $menuShadow ($menuX + 6) ($menuY + 10) $menuW $menuH 12
     $menuShadow.Dispose()
@@ -370,12 +416,12 @@ $enCopy = @{
     Font = "Segoe UI"
     Pill = "NATIVE WINDOWS 10 / 11 TRAY APP"
     Headline = "Always know which`r`nvirtual desktop you're on."
-    Subtitle = "Name and color-code Windows virtual desktops`r`nwith a crisp tray badge and corner overlay."
+    Subtitle = "Name and color-code Windows virtual desktops`r`nwith a crisp tray badge and floating overlay."
     Features = @(
         @{ Color = [System.Drawing.Color]::FromArgb(255, 37, 99, 235); Text = "Color-coded tray badge (number or initial)" },
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 5, 150, 105); Text = "Corner overlay on switch - or pinned on" },
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 217, 119, 6); Text = "Instant direct switching & batch rename dialog" },
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 124, 58, 237); Text = "~920 KB native Rust binary, instant startup" }
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 5, 150, 105); Text = "Floating overlay (center by default or pinned)" },
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 217, 119, 6); Text = "Save & restore window layouts across desktops" },
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 124, 58, 237); Text = "~1 MB native Rust binary, instant startup" }
     )
     InitialModeLabel = "NAME INITIAL MODE"
     NumberModeLabel = "DESKTOP NUMBER MODE"
@@ -389,7 +435,16 @@ $enCopy = @{
         @{ Color = [System.Drawing.Color]::FromArgb(255, 225, 29, 72); Text = "2"; Name = "Music" },
         @{ Color = [System.Drawing.Color]::FromArgb(255, 124, 58, 237); Text = "3"; Name = "Design" }
     )
-    DialogTitle = "Tag Desktop - Names & Colors"
+    DialogTitle = "Tag Desktop - Settings"
+    DisplayGroup = "Display"
+    LblBadgeMode = "Badge Mode"
+    ValBadgeMode = "Name Initial"
+    LblOverlayPos = "Overlay Position"
+    ValOverlayPos = "Center"
+    LblLang = "Language"
+    ValLang = "Auto (System)"
+    LblPinOverlay = "Pin Overlay"
+    LblAutostart = "Start with Windows"
     ColDesktop = "Desktop"
     ColName = "Name"
     ColColor = "Color"
@@ -408,18 +463,18 @@ $enCopy = @{
         @{ Type = "radio"; Active = $false; Text = "Docs" },
         @{ Type = "radio"; Active = $false; Text = "Music" },
         @{ Type = "sep" },
-        @{ Type = "item";  Text = "Edit Desktop Names & Colors..." },
-        @{ Type = "check"; Checked = $true; Text = "Pin Overlay" },
-        @{ Type = "sub";   Text = "Overlay Position" },
-        @{ Type = "sub";   Text = "Badge Mode" },
+        @{ Type = "item";  Text = "Save Layout" },
+        @{ Type = "item";  Text = "Restore Layout" },
         @{ Type = "sep" },
-        @{ Type = "check"; Checked = $true; Text = "Start with Windows" },
+        @{ Type = "item";  Text = "Settings..." },
+        @{ Type = "item";  Text = "Check for Updates..." },
         @{ Type = "item";  Text = "Open Config File" },
+        @{ Type = "item";  Text = "Reload Config" },
         @{ Type = "sep" },
         @{ Type = "item";  Text = "Exit" }
     )
     OverlayName = "Work"
-    OverlayTag = "CORNER OVERLAY"
+    OverlayTag = "DESKTOP OVERLAY"
     TrayBadgeText = "W"
 }
 
@@ -427,12 +482,12 @@ $zhCopy = @{
     Font = "Microsoft YaHei UI"
     Pill = "原生 WINDOWS 10 / 11 托盘应用"
     Headline = "一眼看清当前虚拟桌面"
-    Subtitle = "为 Windows 虚拟桌面自定义名称与颜色，`r`n搭配清晰托盘徽章与角落悬浮提示。"
+    Subtitle = "为 Windows 虚拟桌面自定义名称与颜色，`r`n搭配清晰托盘徽章与桌面悬浮提示。"
     Features = @(
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 37, 99, 235); Text = "彩色托盘徽章（支持桌面编号或首字符）" },
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 5, 150, 105); Text = "切换时角落悬浮提示，也支持常驻显示" },
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 217, 119, 6); Text = "一键直达切换桌面 & 批量编辑名称颜色" },
-        @{ Color = [System.Drawing.Color]::FromArgb(255, 124, 58, 237); Text = "约 920 KB 原生 Rust 单文件，秒开低占用" }
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 37, 99, 235); Text = "彩色托盘徽章（支持桌面序号或名称首字）" },
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 5, 150, 105); Text = "悬浮提示（默认居中，支持固定显示）" },
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 217, 119, 6); Text = "一键保存并恢复各桌面窗口布局" },
+        @{ Color = [System.Drawing.Color]::FromArgb(255, 124, 58, 237); Text = "约 1 MB 原生 Rust 单文件，秒开低占用" }
     )
     InitialModeLabel = "名称首字符模式"
     NumberModeLabel = "桌面编号模式"
@@ -446,7 +501,16 @@ $zhCopy = @{
         @{ Color = [System.Drawing.Color]::FromArgb(255, 225, 29, 72); Text = "2"; Name = "音乐" },
         @{ Color = [System.Drawing.Color]::FromArgb(255, 124, 58, 237); Text = "3"; Name = "设计" }
     )
-    DialogTitle = "Tag Desktop - 名称与颜色"
+    DialogTitle = "Tag Desktop - 设置"
+    DisplayGroup = "显示"
+    LblBadgeMode = "图标模式"
+    ValBadgeMode = "名称首字"
+    LblOverlayPos = "浮层位置"
+    ValOverlayPos = "居中"
+    LblLang = "语言"
+    ValLang = "跟随系统"
+    LblPinOverlay = "固定浮层"
+    LblAutostart = "开机自启"
     ColDesktop = "桌面"
     ColName = "名称"
     ColColor = "颜色"
@@ -465,18 +529,18 @@ $zhCopy = @{
         @{ Type = "radio"; Active = $false; Text = "文档" },
         @{ Type = "radio"; Active = $false; Text = "音乐" },
         @{ Type = "sep" },
-        @{ Type = "item";  Text = "编辑桌面名称与颜色..." },
-        @{ Type = "check"; Checked = $true; Text = "固定悬浮提示" },
-        @{ Type = "sub";   Text = "悬浮提示位置" },
-        @{ Type = "sub";   Text = "图标模式" },
+        @{ Type = "item";  Text = "保存布局" },
+        @{ Type = "item";  Text = "恢复布局" },
         @{ Type = "sep" },
-        @{ Type = "check"; Checked = $true; Text = "开机自启动" },
+        @{ Type = "item";  Text = "设置..." },
+        @{ Type = "item";  Text = "检查更新..." },
         @{ Type = "item";  Text = "打开配置文件" },
+        @{ Type = "item";  Text = "重新加载配置" },
         @{ Type = "sep" },
         @{ Type = "item";  Text = "退出" }
     )
     OverlayName = "工作"
-    OverlayTag = "角落悬浮提示"
+    OverlayTag = "桌面浮层"
     TrayBadgeText = "工"
 }
 

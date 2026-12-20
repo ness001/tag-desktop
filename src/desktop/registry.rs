@@ -93,13 +93,17 @@ fn resolve_active_index(guids: &[String], current: Option<&[u8]>) -> Option<usiz
 }
 
 pub fn set_desktop_name(guid: &str, name: &str) -> io::Result<()> {
-    if name.trim().is_empty() {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "desktop name cannot be empty",
         ));
     }
-    winreg::write_desktop_name(guid, name.trim())
+    if crate::win32::virtual_desktop::set_desktop_name(guid, trimmed).is_err() {
+        return winreg::write_desktop_name(guid, trimmed);
+    }
+    Ok(())
 }
 
 pub fn sync_desktop_names(state: &DesktopState) -> io::Result<()> {
@@ -108,6 +112,13 @@ pub fn sync_desktop_names(state: &DesktopState) -> io::Result<()> {
         if registry_name.as_deref().map(str::trim) != Some(desktop.name.as_str()) {
             set_desktop_name(&desktop.guid, &desktop.name)?;
         }
+    }
+    Ok(())
+}
+
+pub fn sync_desktop_names_all(state: &DesktopState) -> io::Result<()> {
+    for desktop in &state.desktops {
+        set_desktop_name(&desktop.guid, &desktop.name)?;
     }
     Ok(())
 }

@@ -32,7 +32,7 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
     let mut settings = store.load_with_autostart_default(autostart::enabled()?)?;
     let saved_settings = settings.clone();
     let mut state = registry::read_state(&mut settings)?;
-    registry::sync_desktop_names(&state)?;
+    registry::sync_desktop_names_all(&state)?;
     autostart::set_enabled(settings.start_with_windows)?;
     if settings != saved_settings {
         store.save(&settings)?;
@@ -106,7 +106,7 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
                         ActionOutcome::Persist => {
                             store.save(&settings)?;
                             autostart::set_enabled(settings.start_with_windows)?;
-                            registry::sync_desktop_names(&state)?;
+                            registry::sync_desktop_names_all(&state)?;
                             should_refresh = true;
                         }
                         ActionOutcome::CheckUpdates => {

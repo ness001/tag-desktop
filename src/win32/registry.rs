@@ -5,8 +5,8 @@ use windows::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         System::Registry::{
             RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-            HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ,
-            REG_VALUE_TYPE,
+            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_BINARY,
+            REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
         },
     },
 };
@@ -157,6 +157,35 @@ pub fn write_desktop_name(guid: &str, value: &str) -> io::Result<()> {
     } else {
         Err(error(status.0))
     }
+}
+
+pub fn windows_build_number() -> Option<u32> {
+    let mut key = HKEY::default();
+    let path = wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(path.as_ptr()),
+            0,
+            KEY_READ,
+            &mut key,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let key = Key(key);
+    let (kind, bytes) = value(&key, "CurrentBuildNumber").ok()?;
+    if kind != REG_SZ.0 {
+        return None;
+    }
+    let (words, _) = bytes.as_chunks::<2>();
+    let words: Vec<u16> = words
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .take_while(|c| *c != 0)
+        .collect();
+    String::from_utf16_lossy(&words).trim().parse().ok()
 }
 
 pub fn open_watch_key() -> io::Result<isize> {
