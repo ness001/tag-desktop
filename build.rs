@@ -1,13 +1,23 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-env-changed=TAG_DESKTOP_VERSION");
+    for git_path in [".git/HEAD", ".git/refs/tags", ".git/packed-refs"] {
+        if Path::new(git_path).exists() {
+            println!("cargo:rerun-if-changed={git_path}");
+        }
+    }
     let raw_version = env::var("TAG_DESKTOP_VERSION")
         .ok()
         .map(|value| value.trim().trim_start_matches('v').to_owned())
         .filter(|value| !value.is_empty())
+        .or_else(latest_git_tag_version)
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     println!("cargo:rustc-env=APP_VERSION={raw_version}");
 
@@ -34,6 +44,41 @@ fn main() {
         resource.set_version_info(winres::VersionInfo::PRODUCTVERSION, packed);
     }
     resource.compile().expect("compile Windows resources");
+}
+
+fn latest_git_tag_version() -> Option<String> {
+    let output = Command::new("git")
+        .args(["tag", "--list", "v*.*.*"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let (major, minor, patch) = stdout.lines().filter_map(parse_semver_triple).max()?;
+    Some(format!("{major}.{minor}.{patch}"))
+}
+
+fn parse_semver_triple(tag: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = tag.trim().strip_prefix('v')?;
+    let mut parts = trimmed.split('.');
+    let major = parse_canonical_u64(parts.next()?)?;
+    let minor = parse_canonical_u64(parts.next()?)?;
+    let patch = parse_canonical_u64(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn parse_canonical_u64(part: &str) -> Option<u64> {
+    if part.is_empty()
+        || !part.bytes().all(|b| b.is_ascii_digit())
+        || (part.len() > 1 && part.starts_with('0'))
+    {
+        return None;
+    }
+    part.parse().ok()
 }
 
 fn parse_version_u64(version: &str) -> Option<u64> {
