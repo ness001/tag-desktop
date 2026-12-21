@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README_zh-CN.md)
 
-A lightweight Windows tray app that lets you name, color-code, and quickly see which virtual desktop you are on.
+A lightweight Windows tray app to name, color-code, spot, and save/restore window layouts across virtual desktops.
 
 ![Tag Desktop](assets/poster_en.png)
 
