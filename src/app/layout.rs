@@ -308,9 +308,80 @@ pub fn plan_restore(
     moves
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AutoAssignDecision {
+    MoveTo(String),
+    AlreadyOnTarget,
+    WaitForTitle,
+    NoMatch,
+}
+
+pub fn match_auto_assign(
+    settings: &Settings,
+    window: &OpenWindow,
+    active_guids: &[String],
+) -> AutoAssignDecision {
+    let exe = window.exe.trim();
+    if exe.is_empty() {
+        return AutoAssignDecision::NoMatch;
+    }
+
+    let title_lower = window.title.to_lowercase();
+    let mut has_title_rule_for_exe = false;
+    let mut fallback_guid: Option<&str> = None;
+
+    for guid in active_guids {
+        let Some(pref) = settings.desktops.get(guid) else {
+            continue;
+        };
+        for saved in &pref.windows {
+            let rule_exe = saved.exe.trim();
+            if rule_exe.is_empty() || !rule_exe.eq_ignore_ascii_case(exe) {
+                continue;
+            }
+            match saved
+                .title_contains
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(needle) => {
+                    has_title_rule_for_exe = true;
+                    if !title_lower.is_empty() && title_lower.contains(&needle.to_lowercase()) {
+                        return if window.desktop_guid == *guid {
+                            AutoAssignDecision::AlreadyOnTarget
+                        } else {
+                            AutoAssignDecision::MoveTo(guid.clone())
+                        };
+                    }
+                }
+                None => {
+                    if fallback_guid.is_none() {
+                        fallback_guid = Some(guid.as_str());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(guid) = fallback_guid {
+        return if window.desktop_guid == guid {
+            AutoAssignDecision::AlreadyOnTarget
+        } else {
+            AutoAssignDecision::MoveTo(guid.to_owned())
+        };
+    }
+
+    if has_title_rule_for_exe {
+        AutoAssignDecision::WaitForTitle
+    } else {
+        AutoAssignDecision::NoMatch
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{build_snapshot, plan_restore, OpenWindow};
+    use super::{build_snapshot, match_auto_assign, plan_restore, AutoAssignDecision, OpenWindow};
     use crate::config::{SavedWindow, Settings};
     use std::collections::BTreeMap;
 
@@ -547,5 +618,89 @@ mod tests {
         ];
         let moves = plan_restore(&settings, &windows, &["{A}".into(), "{B}".into()]);
         assert!(moves.is_empty());
+    }
+
+    #[test]
+    fn match_auto_assign_prefers_title_clue_over_exe_fallback() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[
+                ("{A}".into(), "Local".into(), "#112233".into()),
+                ("{B}".into(), "Dev".into(), "#445566".into()),
+            ])
+            .unwrap();
+        settings.set_desktop_windows(&BTreeMap::from([
+            (
+                "{A}".into(),
+                vec![SavedWindow {
+                    exe: "Code.exe".into(),
+                    title_contains: None,
+                }],
+            ),
+            (
+                "{B}".into(),
+                vec![SavedWindow {
+                    exe: "Code.exe".into(),
+                    title_contains: Some("tag-desktop".into()),
+                }],
+            ),
+        ]));
+        let active = vec!["{A}".into(), "{B}".into()];
+        assert_eq!(
+            match_auto_assign(
+                &settings,
+                &win(1, "code.exe", "main.rs - tag-desktop - VS Code", "{A}"),
+                &active
+            ),
+            AutoAssignDecision::MoveTo("{B}".into())
+        );
+        assert_eq!(
+            match_auto_assign(
+                &settings,
+                &win(2, "code.exe", "other - VS Code", "{B}"),
+                &active
+            ),
+            AutoAssignDecision::MoveTo("{A}".into())
+        );
+        assert_eq!(
+            match_auto_assign(
+                &settings,
+                &win(3, "code.exe", "other - VS Code", "{A}"),
+                &active
+            ),
+            AutoAssignDecision::AlreadyOnTarget
+        );
+    }
+
+    #[test]
+    fn match_auto_assign_waits_for_title_when_only_title_rules_exist() {
+        let mut settings = Settings::default();
+        settings
+            .set_desktops(&[("{B}".into(), "Dev".into(), "#445566".into())])
+            .unwrap();
+        settings.set_desktop_windows(&BTreeMap::from([(
+            "{B}".into(),
+            vec![SavedWindow {
+                exe: "Notepad.exe".into(),
+                title_contains: Some("agent.txt".into()),
+            }],
+        )]));
+        let active = vec!["{B}".into()];
+        assert_eq!(
+            match_auto_assign(&settings, &win(1, "notepad.exe", "", "{A}"), &active),
+            AutoAssignDecision::WaitForTitle
+        );
+        assert_eq!(
+            match_auto_assign(
+                &settings,
+                &win(1, "notepad.exe", "agent.txt", "{A}"),
+                &active
+            ),
+            AutoAssignDecision::MoveTo("{B}".into())
+        );
+        assert_eq!(
+            match_auto_assign(&settings, &win(2, "calc.exe", "Calculator", "{A}"), &active),
+            AutoAssignDecision::NoMatch
+        );
     }
 }
