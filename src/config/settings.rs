@@ -53,6 +53,10 @@ pub struct DesktopPreference {
     pub windows: Vec<SavedWindow>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -61,6 +65,8 @@ pub struct Settings {
     pub overlay_position: OverlayPosition,
     pub language: Language,
     pub start_with_windows: bool,
+    #[serde(default = "default_true")]
+    pub auto_assign_windows: bool,
     pub desktops: BTreeMap<String, DesktopPreference>,
 }
 
@@ -72,6 +78,7 @@ impl Default for Settings {
             overlay_position: OverlayPosition::Center,
             language: Language::Auto,
             start_with_windows: false,
+            auto_assign_windows: true,
             desktops: BTreeMap::new(),
         }
     }
@@ -250,6 +257,7 @@ fn decode_settings(text: &str, autostart_default: bool) -> io::Result<(Settings,
         &mut migrated,
     );
     sanitize_bool(table, "keep_overlay", false, &mut migrated);
+    sanitize_bool(table, "auto_assign_windows", true, &mut migrated);
     if !has_autostart || !table["start_with_windows"].is_bool() {
         table.insert(
             "start_with_windows".into(),

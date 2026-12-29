@@ -2,7 +2,7 @@ mod actions;
 pub(crate) mod layout;
 mod updater;
 
-use std::{io, sync::mpsc};
+use std::{collections::HashSet, io, sync::mpsc};
 
 use crate::{
     config::{BadgeMode, OverlayPosition, Settings, SettingsStore},
@@ -19,12 +19,14 @@ use crate::{
     win32::{
         autostart, hotkey,
         overlay::OverlayWindow,
-        virtual_desktop,
-        window::{HiddenWindow, PumpEvent},
+        virtual_desktop, virtual_desktop_move,
+        window::{HiddenWindow, PumpEvent, ShellWindowEvent},
+        window_list,
     },
 };
 
 use actions::{apply_action, switch_delta_for_guid, ActionOutcome};
+use layout::AutoAssignDecision;
 use updater::UpdateCoordinator;
 
 pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Result<()> {
@@ -39,10 +41,16 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
     }
     crate::ui::icon_render::prepare_font().map_err(io::Error::other)?;
 
-    let window = HiddenWindow::create()?;
+    let mut window = HiddenWindow::create()?;
     let (events_tx, events_rx) = mpsc::channel::<AppEvent>();
     let _watcher = Watcher::start(window.wake_handle(), events_tx.clone())?;
     let actions_tx = events_tx.clone();
+
+    let mut assigned_windows: HashSet<usize> = window_list::list_open_windows()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| w.id)
+        .collect();
 
     let mut overlay_state = OverlayState::default();
     let mut overlay_window = OverlayWindow::create()?;
@@ -163,6 +171,49 @@ pub fn run(_wake_tx: mpsc::Sender<()>, _wake_rx: mpsc::Receiver<()>) -> io::Resu
             let label = badge_label(&settings, &state);
             tray.refresh(&state, &label, tray_settings(&settings))
                 .map_err(io::Error::other)?;
+        }
+
+        let shell_events = window.take_shell_events();
+        if !shell_events.is_empty() {
+            let active_guids: Vec<String> = state.desktops.iter().map(|d| d.guid.clone()).collect();
+            for event in shell_events {
+                match event {
+                    ShellWindowEvent::Destroyed(hwnd_id) => {
+                        assigned_windows.remove(&hwnd_id);
+                    }
+                    ShellWindowEvent::Created(hwnd_id)
+                    | ShellWindowEvent::TitleChanged(hwnd_id) => {
+                        if !settings.auto_assign_windows || assigned_windows.contains(&hwnd_id) {
+                            continue;
+                        }
+                        if let Ok(Some(open_window)) = window_list::describe_window(hwnd_id) {
+                            match layout::match_auto_assign(&settings, &open_window, &active_guids)
+                            {
+                                AutoAssignDecision::MoveTo(target_guid) => {
+                                    if virtual_desktop_move::move_window_to_guid(
+                                        hwnd_id,
+                                        &target_guid,
+                                    )
+                                    .is_ok()
+                                    {
+                                        assigned_windows.insert(hwnd_id);
+                                    } else {
+                                        eprintln!(
+                                            "Auto-assign failed for {} ({hwnd_id})",
+                                            open_window.exe
+                                        );
+                                    }
+                                }
+                                AutoAssignDecision::AlreadyOnTarget
+                                | AutoAssignDecision::NoMatch => {
+                                    assigned_windows.insert(hwnd_id);
+                                }
+                                AutoAssignDecision::WaitForTitle => {}
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(())
