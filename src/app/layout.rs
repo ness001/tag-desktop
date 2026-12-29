@@ -691,7 +691,11 @@ mod tests {
             AutoAssignDecision::WaitForTitle
         );
         assert_eq!(
-            match_auto_assign(&settings, &win(1, "notepad.exe", "agent.txt", "{A}"), &active),
+            match_auto_assign(
+                &settings,
+                &win(1, "notepad.exe", "agent.txt", "{A}"),
+                &active
+            ),
             AutoAssignDecision::MoveTo("{B}".into())
         );
         assert_eq!(
